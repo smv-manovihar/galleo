@@ -67,6 +67,44 @@ describe("extractDateFromFilename", () => {
     expect(date!.getMonth()).toBe(2) // March
   })
 
+  it("parses separator-less 14-digit datetimes (OPPO/Realme/OnePlus ColorOS): IMG20221120105022", () => {
+    const date = extractDateFromFilename("IMG20221120105022.jpg")
+    expect(date).not.toBeNull()
+    expect(date!.getFullYear()).toBe(2022)
+    expect(date!.getMonth()).toBe(10) // November
+    expect(date!.getDate()).toBe(20)
+    expect(date!.getHours()).toBe(10)
+    expect(date!.getMinutes()).toBe(50)
+    expect(date!.getSeconds()).toBe(22)
+
+    const video = extractDateFromFilename("VID20230530150114.mp4")
+    expect(video).not.toBeNull()
+    expect(video!.getFullYear()).toBe(2023)
+    expect(video!.getMonth()).toBe(4) // May
+    expect(video!.getHours()).toBe(15)
+
+    const burst = extractDateFromFilename("IMG20221120105022_01.jpg")
+    expect(burst).not.toBeNull()
+    expect(burst!.getDate()).toBe(20)
+  })
+
+  it("parses 14-digit datetime prefixes before a camera sequence: 20231014153936_DSC_9789", () => {
+    const date = extractDateFromFilename("20231014153936_DSC_9789.JPG")
+    expect(date).not.toBeNull()
+    expect(date!.getFullYear()).toBe(2023)
+    expect(date!.getMonth()).toBe(9) // October
+    expect(date!.getDate()).toBe(14)
+    expect(date!.getHours()).toBe(15)
+    expect(date!.getMinutes()).toBe(39)
+    expect(date!.getSeconds()).toBe(36)
+  })
+
+  it("does not read Android photo-picker media IDs as pre-2010 Unix timestamps", () => {
+    // 1000071119 would decode to 2001-09-09 — it is a MediaStore ID, not a capture time
+    expect(extractDateFromFilename("1000071119.jpg")).toBeNull()
+    expect(extractDateFromFilename("1000000000000.jpg")).toBeNull() // ms equivalent
+  })
+
   it("returns null for Snapchat filenames to prevent false date inference from internal IDs", () => {
     expect(extractDateFromFilename("Snapchat-1234567890.jpg")).toBeNull()
     expect(extractDateFromFilename("Snapchat_9876543210.jpg")).toBeNull()

@@ -170,6 +170,22 @@ export function extractDateFromFilename(filename: string): Date | null {
   }
 
   // ──────────────────────────────────────────────────────────────────────────
+  // P11b — Separator-less 14-digit datetime: [prefix]YYYYMMDDHHMMSS
+  //        OPPO / Realme / OnePlus ColorOS (IMG20221120105022, VID20230530150114)
+  //        and camera transfers that prepend a timestamp (20231014153936_DSC_9789)
+  //        Exactly 14 digits, so 13-digit Unix-ms names are not affected.
+  // ──────────────────────────────────────────────────────────────────────────
+  {
+    const m = clean.match(
+      /(?:^|[^0-9])(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(?:$|[^0-9])/
+    )
+    if (m) {
+      const d = createValidDate(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6])
+      if (d) return d
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
   // P12 — Software exports (Lightroom, Darktable, digiKam, exiftool, darktable):
   //       YYYYMMDD_HHMMSS        (darktable, digiKam default)
   //       YYYY-MM-DD_HH-MM-SS    (exiftool -d flag output)
@@ -353,7 +369,9 @@ export function extractDateFromFilename(filename: string): Date | null {
       const ms = val < 9_999_999_999 ? val * 1000 : val
       const testDate = new Date(ms)
       const y = testDate.getFullYear()
-      if (y >= 1970 && y <= 2099 && !isNaN(testDate.getTime())) {
+      // Timestamp-named media is a post-2010 app convention; earlier values are
+      // almost always IDs (e.g. Android photo-picker "1000071119.jpg" → 2001).
+      if (y >= 2010 && y <= 2099 && !isNaN(testDate.getTime())) {
         return testDate
       }
     }

@@ -102,6 +102,19 @@ describe("resolveTargetDate", () => {
     expect(new Date(res.targetDate).getMonth()).toBe(10) // Nov
   })
 
+  it("prefers the earlier filesystem date when birthtime was reset by a copy", () => {
+    // Copying a file resets birthtime to the copy time but preserves mtime
+    const res = resolveTargetDate({
+      exifDateOriginal: undefined,
+      filename: "vacation_photo.jpg",
+      fsBirthTime: "2026-03-07T10:00:00.000Z",
+      fsMTime: mockMTime,
+    })
+    expect(res.source).toBe("filesystem")
+    expect(new Date(res.targetDate).getFullYear()).toBe(2022)
+    expect(new Date(res.targetDate).getMonth()).toBe(10) // Nov
+  })
+
   it("hard fallbacks to current date if everything is missing or invalid", () => {
     const res = resolveTargetDate({
       filename: "vacation.jpg",

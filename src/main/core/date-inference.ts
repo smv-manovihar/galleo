@@ -118,14 +118,20 @@ export function resolveTargetDate(params: {
     }
   }
 
-  // 3. Fallback to filesystem birth time (creation)
+  // 3. Fallback to filesystem birth time (creation), unless mtime is earlier:
+  //    copying a file resets birthtime to the copy time but preserves mtime.
   if (params.fsBirthTime) {
     const birthDate = new Date(params.fsBirthTime)
     if (!isNaN(birthDate.getTime())) {
       // Validate it's a reasonable date (e.g. not Jan 1 1970 epoch)
       if (birthDate.getFullYear() > 1980) {
+        const mDate = params.fsMTime ? new Date(params.fsMTime) : null
+        const earliest =
+          mDate && mDate.getFullYear() > 1980 && mDate < birthDate
+            ? mDate
+            : birthDate
         return {
-          targetDate: birthDate.toISOString(),
+          targetDate: earliest.toISOString(),
           source: "filesystem",
         }
       }

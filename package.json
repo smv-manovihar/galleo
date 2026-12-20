@@ -1,6 +1,6 @@
 {
   "name": "galleo",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "main": "dist-electron/main/index.js",
   "description": "Smart desktop app for cleaning up and organizing local photo and video libraries.",
   "author": {

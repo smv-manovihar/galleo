@@ -18,6 +18,7 @@ import {
   PopoverContent,
 } from "@/components/ui/popover"
 
+import { ShortcutHint } from "../../common/ShortcutHint"
 export interface VideoZoomRotateMenuProps {
   containerElement?: HTMLElement | null
   btnClass?: string
@@ -254,7 +255,7 @@ export const VideoZoomRotateMenu: React.FC<VideoZoomRotateMenuProps> = React.mem
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="top" container={containerElement ?? undefined}>
-                  Rotate Left 90° (Ctrl + ←)
+                  <ShortcutHint label="Rotate Left 90°" keys={["Shift+R"]} />
                 </TooltipContent>
               </Tooltip>
 
@@ -271,7 +272,7 @@ export const VideoZoomRotateMenu: React.FC<VideoZoomRotateMenuProps> = React.mem
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="top" container={containerElement ?? undefined}>
-                  Rotate Right 90° (Ctrl + →)
+                  <ShortcutHint label="Rotate Right 90°" keys={["R"]} />
                 </TooltipContent>
               </Tooltip>
 

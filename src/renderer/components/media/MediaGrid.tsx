@@ -54,11 +54,7 @@ const MediaGridComponent: React.FC<MediaGridProps> = ({
   const [containerWidth, setContainerWidth] = useState(getInitialContainerWidth)
 
   const activeRootPath = useMediaStore((s) => s.activeRootPath)
-  const settings = useSettingsStore((s) => s.settings)
-
-  const isScanned = useMemo(() => {
-    return selectIsScanned(settings, activeRootPath)
-  }, [settings, activeRootPath])
+  const isScanned = useSettingsStore((s) => selectIsScanned(s.settings, activeRootPath))
 
   useLayoutEffect(() => {
     if (!containerRef.current) return
@@ -109,7 +105,7 @@ const MediaGridComponent: React.FC<MediaGridProps> = ({
     getScrollElement: () => containerRef.current,
     estimateSize: () => estimatedRowHeight,
     getItemKey: (index) => rows[index]?.[0]?.id || index,
-    overscan: 2,
+    overscan: 4,
   })
 
   if (items.length === 0) {
@@ -160,7 +156,7 @@ const MediaGridComponent: React.FC<MediaGridProps> = ({
           return (
             <div
               key={virtualRow.key}
-              className="absolute top-0 left-0 grid w-full gap-4 py-2 will-change-transform"
+              className="absolute top-0 left-0 grid w-full gap-4 py-2"
               style={{
                 gridTemplateColumns: `repeat(${activeColumns}, minmax(0, 1fr))`,
                 transform: `translateY(${virtualRow.start + topOffset}px)`,

@@ -19,7 +19,7 @@ import { toast } from "sonner"
 
 export const StatusBar: React.FC = () => {
   const items = useMediaStore((s) => s.items)
-  const getDashboardMetrics = useMediaStore((s) => s.getDashboardMetrics)
+  const metrics = useMediaStore((s) => s.cachedMetrics)
   const checkpoint = useSessionStore((s) => s.checkpoint)
   const decisions = useSessionStore((s) => s.decisions)
   const startTrashingInBackground = useSessionStore((s) => s.startTrashingInBackground)
@@ -28,8 +28,6 @@ export const StatusBar: React.FC = () => {
 
   const [showConfirm, setShowConfirm] = useState(false)
 
-  const metrics = getDashboardMetrics()
-
   const totalBytes = metrics.totalSize
   const reviewedCount = metrics.reviewedCount
   const progressPercentage = metrics.reviewProgress
@@ -37,14 +35,24 @@ export const StatusBar: React.FC = () => {
   const deleteDetails = React.useMemo(() => {
     let count = 0
     let size = 0
-    const folderMap = new Map<string, { count: number; size: number }>()
-
     for (const item of items) {
       const state = decisions[item.id] ?? item.reviewState
       if (state === "delete") {
         count++
         size += item.size
+      }
+    }
+    return { count, size }
+  }, [decisions, items])
 
+  // The per-folder breakdown is only shown in the confirm dialog
+  const folderBreakdown = React.useMemo(() => {
+    if (!showConfirm) return []
+    const folderMap = new Map<string, { count: number; size: number }>()
+
+    for (const item of items) {
+      const state = decisions[item.id] ?? item.reviewState
+      if (state === "delete") {
         const lastSep = Math.max(
           item.path.lastIndexOf("/"),
           item.path.lastIndexOf("\\")
@@ -59,7 +67,7 @@ export const StatusBar: React.FC = () => {
       }
     }
 
-    const folderBreakdown = Array.from(folderMap.entries())
+    return Array.from(folderMap.entries())
       .map(([path, data]) => ({
         path,
         folderName: path.split(/[\\/]/).pop() || path,
@@ -67,9 +75,7 @@ export const StatusBar: React.FC = () => {
         size: data.size,
       }))
       .sort((a, b) => b.size - a.size)
-
-    return { count, size, folderBreakdown }
-  }, [decisions, items])
+  }, [decisions, items, showConfirm])
 
   const handleCommit = () => {
     const deleteIds = items
@@ -150,7 +156,7 @@ export const StatusBar: React.FC = () => {
         isOpen={showConfirm}
         count={deleteDetails.count}
         size={deleteDetails.size}
-        folderBreakdown={deleteDetails.folderBreakdown}
+        folderBreakdown={folderBreakdown}
         isCommitting={isCommitting}
         onClose={() => setShowConfirm(false)}
         onConfirm={handleCommit}

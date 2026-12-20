@@ -96,7 +96,7 @@ export const DuplicateAuditExactRow = React.memo<DuplicateAuditExactRowProps>(
         onClick={handleRowClick}
         onDoubleClick={handlePreviewClick}
         onContextMenu={handleContextMenu}
-        className={`group/row relative flex items-center gap-3 px-3.5 py-2.5 transition-all duration-200 select-none ${
+        className={`group/row relative flex items-center gap-3 px-3.5 py-2.5 transition duration-200 select-none ${
           isKeep
             ? "border-l-2 border-l-emerald-500 bg-emerald-500/6 dark:bg-emerald-500/10"
             : "cursor-pointer border-l-2 border-l-destructive/30 bg-card hover:bg-muted/50 hover:border-l-muted-foreground/30 dark:bg-card dark:hover:bg-muted/30"
@@ -104,7 +104,7 @@ export const DuplicateAuditExactRow = React.memo<DuplicateAuditExactRowProps>(
       >
         {/* Thumbnail Preview */}
         <div
-          className="group/thumb relative flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-border/60 bg-muted/40 shadow-2xs transition-all hover:border-primary/60 hover:shadow-xs"
+          className="group/thumb relative flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center overflow-hidden rounded-md border border-border/60 bg-muted/40 shadow-2xs transition hover:border-primary/60 hover:shadow-xs"
           onClick={handlePreviewClick}
           title="Click to preview"
         >
@@ -112,6 +112,7 @@ export const DuplicateAuditExactRow = React.memo<DuplicateAuditExactRowProps>(
             <img
               src={thumbnailSrc}
               alt={item.name}
+              decoding="async"
               onError={handleImgError}
               style={
                 item.orientation

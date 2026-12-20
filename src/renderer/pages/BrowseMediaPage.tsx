@@ -33,7 +33,10 @@ import type { MediaItem } from "../../shared/types/media"
 import type { SearchResultItem } from "../../main/services/search-engine.service"
 import { PageContainer } from "@/components/ui/page-layout"
 import { storage } from "../lib/storage"
+import { searchUsesReviewState } from "../lib/media-search"
 import { ENABLE_AI_FEATURES } from "../../shared/constants"
+
+const NO_DECISIONS: Record<string, "keep" | "delete" | "skipped"> = {}
 
 export const BrowseMediaPage: React.FC = () => {
   const items = useMediaStore((s) => s.items)
@@ -155,7 +158,9 @@ export const BrowseMediaPage: React.FC = () => {
 
   // Hybrid Semantic Search Effect
   useEffect(() => {
-    if (!searchQuery.trim()) {
+    // Without AI the main-process search reads the whole library per query; the local
+    // name/path filter in filterAndSortItems covers text search on its own
+    if (!ENABLE_AI_FEATURES || !searchQuery.trim()) {
       return
     }
 
@@ -219,6 +224,11 @@ export const BrowseMediaPage: React.FC = () => {
     return new Set(activeSearchResults.map((r) => r.mediaId))
   }, [activeSearchResults])
 
+  // Decisions only change the result when filtering or searching by review state ("kept", "trash");
+  // otherwise a keep/delete must not re-run the library-wide filter and sort
+  const filterDecisions =
+    filterReviewState === "all" && !searchUsesReviewState(searchQuery) ? NO_DECISIONS : decisions
+
   // Single-pass filter + sort re-run only when the inputs that drive it change
   const rawFilteredItems = useMemo(
     () =>
@@ -231,7 +241,7 @@ export const BrowseMediaPage: React.FC = () => {
         filterReviewState,
         filterQuality,
         sortBy,
-        decisions,
+        decisions: filterDecisions,
       }),
     [
       items,
@@ -244,7 +254,7 @@ export const BrowseMediaPage: React.FC = () => {
       filterReviewState,
       filterQuality,
       sortBy,
-      decisions,
+      filterDecisions,
     ]
   )
 

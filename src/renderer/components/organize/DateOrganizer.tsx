@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useMemo, useCallback } from "react"
+import React, { useState, useEffect, useMemo, useCallback, useDeferredValue } from "react"
+import { toast } from "sonner"
 import { useMediaStore } from "../../stores/media-store"
 import { useSettingsStore } from "../../stores/settings-store"
-import { useOrganizeStore } from "../../stores/organize-store"
+import { useOrganizeStore, type OrganizeResult } from "../../stores/organize-store"
 import { useScanStore } from "../../stores/scan-store"
 import { Button } from "@/components/ui/button"
 import {
@@ -27,6 +28,23 @@ import {
   DialogFooter,
   DialogClose,
 } from "@/components/ui/dialog"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import {
+  Empty,
+  EmptyDescription,
+  EmptyHeader,
+  EmptyMedia,
+  EmptyTitle,
+} from "@/components/ui/empty"
 import {
   Tree,
   Folder as TreeFolder,
@@ -55,6 +73,10 @@ import {
   X,
   HardDrive,
   ChevronsUpDown,
+  TriangleAlert,
+  CircleX,
+  RefreshCw,
+  ExternalLink,
 } from "lucide-react"
 import type { OrganizePreviewItem, LibraryFolderItem } from "../../../shared/types/ipc"
 import { cn } from "@/lib/utils"
@@ -145,6 +167,7 @@ const getTopLevelFolderPaths = (node: FolderNode): string[] => {
 }
 
 const PRESETS = [
+  { label: "Year", value: "YYYY/" },
   { label: "Year/Month", value: "YYYY/MM/" },
   { label: "Year/Month Name", value: "YYYY/MM - MMMM/" },
   { label: "Year/Full Date", value: "YYYY/YYYY-MM-DD/" },
@@ -234,8 +257,8 @@ const OrganizeFileRow = React.memo<OrganizeFileRowProps>(
             </Button>
             {file.conflict && (
               <Badge
-                variant="destructive"
-                className="bg-destructive/80 px-1.5 py-0 text-2xs"
+                variant="secondary"
+                className="bg-amber-500/10 px-1.5 py-0 text-2xs text-amber-700 dark:text-amber-400"
               >
                 File Exists
               </Badge>
@@ -320,15 +343,18 @@ const OrganizeFolderTreeView: React.FC<OrganizeFolderTreeProps> = ({
     [folderTree]
   )
 
+  // Expanding every folder mounts every file row; only do it for small plans
   const initialExpanded = useMemo(() => {
-    return allFolderPaths.length <= 40 ? allFolderPaths : topLevelPaths
-  }, [allFolderPaths, topLevelPaths])
+    return allFolderPaths.length <= 40 && folderTree.totalCount <= 500
+      ? allFolderPaths
+      : topLevelPaths
+  }, [allFolderPaths, topLevelPaths, folderTree.totalCount])
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex shrink-0 items-center justify-between border-b border-border/50 px-3 py-2 text-xs text-muted-foreground">
-        <span>
-          Showing <strong>{allFolderPaths.length}</strong> target folders in tree
+        <span className="tabular-nums">
+          {allFolderPaths.length} target {allFolderPaths.length === 1 ? "folder" : "folders"}
         </span>
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
@@ -470,6 +496,9 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
 }) => {
   const [open, setOpen] = useState(false)
   const [searchFilter, setSearchFilter] = useState("")
+  // Selection edited inside the dialog; committed once on close, because every committed
+  // change re-fetches the library and resets the preview.
+  const [draftSources, setDraftSources] = useState<string[]>(selectedSources)
 
   // Map for fast folder lookup
   const folderMap = useMemo(() => {
@@ -545,13 +574,13 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
   const handleToggleFolder = useCallback(
     (folderPath: string) => {
       const norm = folderPath.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "")
-      const withoutAll = selectedSources.filter((p) => p !== "all")
+      const withoutAll = draftSources.filter((p) => p !== "all")
       const isDirectlySelected = withoutAll.some(
         (p) => p.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "") === norm
       )
 
       if (isDirectlySelected) {
-        onSelectSources(
+        setDraftSources(
           withoutAll.filter(
             (p) => p.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "") !== norm
           )
@@ -562,23 +591,35 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
           const pNorm = p.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "")
           return !pNorm.startsWith(norm + "/")
         })
-        onSelectSources([...cleaned, folderPath])
+        setDraftSources([...cleaned, folderPath])
       }
     },
-    [selectedSources, onSelectSources]
+    [draftSources]
   )
 
   const handleToggleAll = useCallback(() => {
-    if (selectedSources.includes("all")) {
-      onSelectSources([])
-    } else {
-      onSelectSources(["all"])
-    }
-  }, [selectedSources, onSelectSources])
+    setDraftSources(draftSources.includes("all") ? [] : ["all"])
+  }, [draftSources])
 
   const handleClearSelection = useCallback(() => {
-    onSelectSources([])
-  }, [onSelectSources])
+    setDraftSources([])
+  }, [])
+
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (nextOpen) {
+        setDraftSources(selectedSources)
+        setOpen(true)
+        return
+      }
+      setOpen(false)
+      const changed =
+        draftSources.length !== selectedSources.length ||
+        draftSources.some((p, i) => p !== selectedSources[i])
+      if (changed) onSelectSources(draftSources)
+    },
+    [draftSources, selectedSources, onSelectSources]
+  )
 
   // Summary of active selection for trigger button
   const selectedFolderInfo = useMemo(() => {
@@ -647,7 +688,7 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
     <>
       <Button
         variant="outline"
-        onClick={() => setOpen(true)}
+        onClick={() => handleOpenChange(true)}
         className="h-11 w-full justify-between gap-2 border-border bg-background/60 p-2 text-left transition-colors hover:bg-accent/40"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -656,7 +697,7 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
             <span className="truncate text-xs font-semibold text-foreground">
               {selectedFolderInfo.name}
             </span>
-            <span className="truncate text-2xs text-muted-foreground">
+            <span className="truncate text-xs text-muted-foreground">
               {selectedFolderInfo.subtitle}
             </span>
           </div>
@@ -669,15 +710,15 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
         </div>
       </Button>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent className="sm:max-w-2xl max-h-[85vh] flex flex-col p-6 gap-4 border-border bg-card shadow-2xl">
           <DialogHeader className="space-y-1">
             <DialogTitle className="flex items-center gap-2 text-base font-semibold">
               <FolderOpen className="size-5 text-primary" />
-              Select Source Folders to Organize
+              Select Source Folders
             </DialogTitle>
             <DialogDescription className="text-xs text-muted-foreground">
-              Choose the entire media library or select multiple root folders or nested child subfolders.
+              Pick all scanned media, or any mix of folders and subfolders.
             </DialogDescription>
           </DialogHeader>
 
@@ -686,7 +727,7 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
             <div className="relative flex-1">
               <Search className="absolute left-3 top-2.5 size-4 text-muted-foreground" />
               <Input
-                placeholder="Search folders or subfolders by name or path..."
+                placeholder="Search folders..."
                 value={searchFilter}
                 onChange={(e) => setSearchFilter(e.target.value)}
                 className="h-9 pl-9 pr-8 text-xs border-border bg-background"
@@ -702,7 +743,7 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
                 </Button>
               )}
             </div>
-            {selectedSources.length > 0 && (
+            {draftSources.length > 0 && (
               <Button
                 variant="ghost"
                 size="xs"
@@ -716,26 +757,26 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
 
           {/* Scrollable folder tree area */}
           <div className="min-h-0 flex-1 flex flex-col gap-3 overflow-y-auto pr-1">
-            {/* All Scanned Media card */}
-            <div
+            {/* All Scanned Media row: a label for its checkbox, so the whole row toggles it */}
+            <Label
+              htmlFor="organize-all-media"
               className={cn(
-                "flex items-center justify-between gap-3 rounded-lg border p-3 text-xs transition-colors cursor-pointer select-none",
-                selectedSources.includes("all")
-                  ? "border-primary bg-primary/10 shadow-sm"
-                  : "border-border/70 hover:border-border hover:bg-accent/40"
+                "flex cursor-pointer items-center justify-between gap-3 rounded-lg border p-3 text-xs font-normal transition-colors select-none",
+                draftSources.includes("all")
+                  ? "border-border bg-primary/10"
+                  : "border-border/70 hover:bg-accent/40"
               )}
-              onClick={handleToggleAll}
             >
               <div className="flex items-center gap-3 min-w-0 flex-1">
                 <div className="flex size-9 shrink-0 items-center justify-center rounded-md bg-primary/10 text-primary">
                   <Library className="size-5" />
                 </div>
                 <div className="flex flex-col min-w-0">
-                  <span className={cn("text-xs font-semibold", selectedSources.includes("all") ? "text-primary" : "text-foreground")}>
+                  <span className={cn("text-xs font-semibold", draftSources.includes("all") ? "text-primary" : "text-foreground")}>
                     All Scanned Media
                   </span>
-                  <span className="text-2xs text-muted-foreground">
-                    Entire library collection across all configured root folders
+                  <span className="text-xs text-muted-foreground">
+                    Every indexed file across all library folders
                   </span>
                 </div>
               </div>
@@ -744,20 +785,19 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
                   {allMediaCount} items
                 </Badge>
                 <Checkbox
-                  checked={selectedSources.includes("all")}
+                  id="organize-all-media"
+                  checked={draftSources.includes("all")}
                   onCheckedChange={handleToggleAll}
-                  onClick={(e) => e.stopPropagation()}
-                  title={selectedSources.includes("all") ? "Deselect All Scanned Media" : "Select All Scanned Media"}
                   className="size-4 cursor-pointer"
                 />
               </div>
-            </div>
+            </Label>
 
             {/* Folder Hierarchy Tree */}
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between px-1 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
-                <span>Folders & Subfolders</span>
-                <span>{libraryFolders.length} total directories</span>
+                <span>Folders</span>
+                <span className="tabular-nums">{libraryFolders.length} total</span>
               </div>
 
               {treeElements.length === 0 ? (
@@ -776,7 +816,7 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
                         key={rootNode.id}
                         node={rootNode}
                         folderMap={folderMap}
-                        selectedSources={selectedSources}
+                        selectedSources={draftSources}
                         onToggle={handleToggleFolder}
                       />
                     ))}
@@ -791,7 +831,7 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
               variant="default"
               size="sm"
               className="text-xs"
-              onClick={() => setOpen(false)}
+              onClick={() => handleOpenChange(false)}
             >
               Done
             </Button>
@@ -802,15 +842,98 @@ const SearchableFolderDialog: React.FC<SearchableFolderDialogProps> = ({
   )
 }
 
+const MAX_LISTED_FAILURES = 5
+
+/**
+ * Outcome of the last organize run: success, partial failure, or a rejected run.
+ */
+const OrganizeResultCard: React.FC<{ result: OrganizeResult; onDismiss: () => void }> = ({
+  result,
+  onDismiss,
+}) => {
+  const verb = result.mode === "copy" ? "copied" : "moved"
+  const failedCount = result.errorMessage
+    ? result.totalCount
+    : result.failures.length
+  const tone = result.errorMessage
+    ? "bg-destructive/10 text-destructive"
+    : failedCount > 0
+      ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
+      : "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
+  const Icon = result.errorMessage ? CircleX : failedCount > 0 ? TriangleAlert : CheckCircle2
+  const title = result.errorMessage
+    ? `No files ${verb}`
+    : failedCount > 0
+      ? `${result.succeededCount} ${verb}, ${failedCount} failed`
+      : `${result.succeededCount} ${result.succeededCount === 1 ? "file" : "files"} ${verb}`
+  const destinationName = result.destination.split(/[\\/]/).pop() || result.destination
+
+  const handleOpenDestination = async () => {
+    const res = await window.api.openFile(result.destination)
+    if (!res.ok) {
+      toast.error("Destination folder could not be opened", {
+        description: res.error.code === "UNKNOWN" ? res.error.message : res.error.code,
+      })
+    }
+  }
+
+  return (
+    <Card className="flex h-full min-h-0 flex-1 flex-col justify-center border-border bg-card/65 p-8 shadow-sm">
+      <div className="mx-auto w-full max-w-md space-y-4 text-center">
+        <div className={cn("mx-auto flex size-12 items-center justify-center rounded-full", tone)}>
+          <Icon className="size-6" />
+        </div>
+        <div className="space-y-1">
+          <h3 className="text-sm font-semibold text-foreground tabular-nums">{title}</h3>
+          <p className="text-xs text-muted-foreground">
+            {result.errorMessage ?? `Into ${destinationName}`}
+          </p>
+        </div>
+
+        {result.failures.length > 0 && (
+          <div className="space-y-1 rounded-lg bg-muted/40 p-3 text-left text-xs">
+            {result.failures.slice(0, MAX_LISTED_FAILURES).map((f, i) => (
+              <div key={`${f.file}_${i}`} className="flex justify-between gap-3">
+                <span className="truncate text-foreground" title={f.file}>{f.file}</span>
+                <span className="shrink-0 text-muted-foreground" title={f.error}>{f.error}</span>
+              </div>
+            ))}
+            {result.failures.length > MAX_LISTED_FAILURES && (
+              <div className="text-muted-foreground tabular-nums">
+                +{result.failures.length - MAX_LISTED_FAILURES} more
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex justify-center gap-2">
+          {result.succeededCount > 0 && (
+            <Button variant="outline" size="sm" className="h-8 gap-1.5" onClick={handleOpenDestination}>
+              <ExternalLink className="size-3.5" />
+              Open Destination
+            </Button>
+          )}
+          <Button size="sm" className="h-8" onClick={onDismiss}>
+            Done
+          </Button>
+        </div>
+      </div>
+    </Card>
+  )
+}
+
 export const DateOrganizer: React.FC = () => {
   const activeRootPath = useMediaStore((s) => s.activeRootPath)
   const items = useMediaStore((s) => s.items)
   const fetchMediaItems = useMediaStore((s) => s.fetchMediaItems)
   const setActiveRootPath = useMediaStore((s) => s.setActiveRootPath)
-  const { settings, saveSettings } = useSettingsStore()
+  const settings = useSettingsStore((s) => s.settings)
+  const saveSettings = useSettingsStore((s) => s.saveSettings)
   const isExecuting = useOrganizeStore((s) => s.isExecuting)
   const progress = useOrganizeStore((s) => s.progress)
   const startOrganization = useOrganizeStore((s) => s.startOrganization)
+  const lastResult = useOrganizeStore((s) => s.lastResult)
+  const clearResult = useOrganizeStore((s) => s.clearResult)
   const startScan = useScanStore((s) => s.startScan)
   const isScanning = useScanStore((s) => s.isScanning)
 
@@ -862,7 +985,7 @@ export const DateOrganizer: React.FC = () => {
     settings.folders.destination || ""
   )
   const [pattern, setPattern] = useState(
-    settings.organization.folderPattern || "YYYY/MM - MMMM/"
+    settings.organization.folderPattern || "YYYY/"
   )
   const [preserveOriginals, setPreserveOriginals] = useState(
     settings.organization.preserveOriginals || false
@@ -872,12 +995,18 @@ export const DateOrganizer: React.FC = () => {
   const [isPlanning, setIsPlanning] = useState(false)
   const [previewItem, setPreviewItem] = useState<MediaItem | null>(null)
   const [showHelpDialog, setShowHelpDialog] = useState(false)
+  const [showConfirm, setShowConfirm] = useState(false)
+  // Sources + destination + pattern the current preview was generated for
+  const [planSignature, setPlanSignature] = useState<string | null>(null)
 
   // Search & Filter state for preview
   const [searchQuery, setSearchQuery] = useState("")
   const [typeFilter, setTypeFilter] = useState<
     "all" | "conflicts" | "photos" | "videos"
   >("all")
+
+  // A preview is only valid for the sources, destination and pattern it was generated with
+  const currentPlanSignature = `${selectedSources.join("|")}::${destination}::${pattern}`
 
   // Source selection handler
   const handleSourcesChange = async (newSources: string[]) => {
@@ -913,33 +1042,50 @@ export const DateOrganizer: React.FC = () => {
   }
 
   const handlePreview = async () => {
-    if (selectedSources.length === 0 || !destination || !pattern) return
+    if (selectedSources.length === 0 || !destination || !pattern.trim()) return
     setIsPlanning(true)
     setPreviewItems([])
     setSearchQuery("")
     setTypeFilter("all")
+    clearResult()
     try {
       const res = await window.api.previewOrganization(
         selectedSources.length === 1 ? selectedSources[0] : selectedSources,
         destination,
         pattern
       )
-      if (res.ok) {
-        setPreviewItems(res.data)
+      if (!res.ok) {
+        toast.error("Organization preview failed", {
+          description: res.error.code === "UNKNOWN" ? res.error.message : res.error.code,
+        })
+        return
       }
+      if (res.data.length === 0) {
+        toast.info("Nothing to organize", {
+          description: "The selected folders have no indexed media.",
+        })
+        return
+      }
+      setPreviewItems(res.data)
+      setPlanSignature(currentPlanSignature)
     } catch (e) {
       console.error("Organization planning failed:", e)
+      toast.error("Organization preview failed", {
+        description: (e as Error).message || "An unexpected error occurred.",
+      })
     } finally {
       setIsPlanning(false)
     }
   }
 
-  const handleExecute = () => {
-    if (previewItems.length === 0 || selectedSources.length === 0) return
-    startOrganization(
+  const handleConfirmExecute = () => {
+    setShowConfirm(false)
+    if (previewItems.length === 0 || selectedSources.length === 0 || isPlanStale) return
+    void startOrganization(
       selectedSources.length === 1 ? selectedSources[0] : selectedSources,
       previewItems,
-      preserveOriginals
+      preserveOriginals,
+      destination
     )
     setPreviewItems([])
   }
@@ -955,8 +1101,12 @@ export const DateOrganizer: React.FC = () => {
     }
   }
 
+  // Typing stays responsive; the tree rebuild below follows the deferred query
+  const deferredSearchQuery = useDeferredValue(searchQuery)
+
   // Filtered preview items based on user search and filter tabs
   const filteredPreviewItems = useMemo(() => {
+    const q = deferredSearchQuery.toLowerCase().trim()
     return previewItems.filter((item) => {
       // Type / Status filter
       if (typeFilter === "conflicts" && !item.conflict) return false
@@ -964,8 +1114,7 @@ export const DateOrganizer: React.FC = () => {
       if (typeFilter === "videos" && item.mediaType !== "video") return false
 
       // Text search query
-      if (searchQuery.trim().length > 0) {
-        const q = searchQuery.toLowerCase().trim()
+      if (q.length > 0) {
         const filename = item.sourcePath.split(/[\\/]/).pop()?.toLowerCase() || ""
         const sourcePath = item.sourcePath.toLowerCase()
         const targetPath = item.targetPath.toLowerCase()
@@ -981,7 +1130,7 @@ export const DateOrganizer: React.FC = () => {
       }
       return true
     })
-  }, [previewItems, typeFilter, searchQuery])
+  }, [previewItems, typeFilter, deferredSearchQuery])
 
   const conflictCount = useMemo(() => {
     return previewItems.filter((p) => p.conflict).length
@@ -1018,8 +1167,8 @@ export const DateOrganizer: React.FC = () => {
         (r) => r.enabled && r.scanned
       )
       return {
-        label: "All Library Media",
-        subtitle: "All configured library roots",
+        label: "All Scanned Media",
+        subtitle: "All library folders",
         isScanned: anyRootScanned || items.length > 0,
         itemCount: items.length,
       }
@@ -1028,7 +1177,7 @@ export const DateOrganizer: React.FC = () => {
     if (selectedSources.length === 0) {
       return {
         label: "No Folder Selected",
-        subtitle: "Please select at least one folder",
+        subtitle: "Choose at least one folder",
         isScanned: false,
         itemCount: 0,
       }
@@ -1137,6 +1286,20 @@ export const DateOrganizer: React.FC = () => {
     }
   }, [selectedSources, libraryFolders, settings.folders.roots, items])
 
+  const isPlanStale = previewItems.length > 0 && planSignature !== currentPlanSignature
+
+  const previewBlocker =
+    selectedSources.length === 0
+      ? "Choose at least one source folder"
+      : !destination
+        ? "Choose a destination folder"
+        : !pattern.trim()
+          ? "Enter a folder pattern"
+          : null
+
+  const modeVerb = preserveOriginals ? "Copy" : "Move"
+  const fileCountLabel = `${previewItems.length} ${previewItems.length === 1 ? "file" : "files"}`
+  const destinationName = destination.split(/[\\/]/).pop() || destination
 
   return (
     <>
@@ -1145,16 +1308,16 @@ export const DateOrganizer: React.FC = () => {
         <div className="flex h-full max-h-full w-full shrink-0 flex-col md:w-80">
           <Card className="flex h-full max-h-full min-h-0 shrink-0 flex-col border-border bg-card/65 shadow-sm py-0 gap-0">
             <CardContent className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
-              {/* Top Helper Header with Dialog Link */}
-              <div className="mb-2 flex items-center justify-between border-b border-border pb-2">
+              {/* Header with help link */}
+              <div className="flex items-center justify-between border-b border-border pb-2">
                 <span className="flex items-center gap-2 text-xs font-bold text-foreground">
-                  <SlidersHorizontal className="size-4 text-primary" />
-                  Organization Settings
+                  <SlidersHorizontal className="size-4 text-muted-foreground" />
+                  Organize Settings
                 </span>
                 <Button
                   variant="ghost"
                   size="xs"
-                  className="h-6 cursor-pointer gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-primary"
+                  className="h-6 cursor-pointer gap-1 rounded-md px-2 text-xs text-muted-foreground hover:text-foreground"
                   onClick={() => setShowHelpDialog(true)}
                 >
                   <Info className="size-4" />
@@ -1162,373 +1325,362 @@ export const DateOrganizer: React.FC = () => {
                 </Button>
               </div>
 
-              {/* Source Directory / Scope Selector with Searchable Dialog */}
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold text-foreground">
-                  Source Folder to Organize
-                </Label>
-
-                <SearchableFolderDialog
-                  selectedSources={selectedSources}
-                  onSelectSources={handleSourcesChange}
-                  libraryFolders={libraryFolders}
-                  allMediaCount={items.length}
-                />
-
-                {!currentSourceInfo.isScanned && selectedSources.length > 0 && (
-                  <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2 text-xs">
-                    <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
-                      <ShieldAlert className="size-3.5 shrink-0" />
-                      <span className="font-medium">Folder not indexed</span>
-                    </div>
-                    <Button
-                      variant="outline"
-                      size="xs"
-                      className="h-6 gap-1 border-amber-500/30 bg-amber-500/20 text-amber-700 dark:text-amber-300 hover:bg-amber-500/30"
-                      onClick={handleScanCurrentSource}
-                      disabled={isScanning}
-                    >
-                      {isScanning ? (
-                        <Loader2 className="size-3 animate-spin" />
-                      ) : (
-                        <ScanSearch className="size-3" />
-                      )}
-                      Scan Now
-                    </Button>
-                  </div>
-                )}
-              </div>
-
-              {/* Destination Path Selector */}
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold text-foreground">
-                  Destination Directory
-                </Label>
-                <div className="flex gap-2">
-                  <Input
-                    type="text"
-                    readOnly
-                    placeholder="Select output folder..."
-                    value={destination}
-                    className="h-8 flex-1 truncate border-border bg-background/50 text-xs"
-                  />
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0 h-8"
-                    onClick={handleSelectDest}
-                  >
-                    <FolderPlus className="mr-1 size-3.5" />
-                    Browse
-                  </Button>
-                </div>
-              </div>
-
-              {/* Pattern Input and Presets */}
-              <div className="space-y-2">
-                <Label className="text-xs font-semibold text-foreground">
-                  Subfolder Naming Pattern
-                </Label>
-                <Input
-                  type="text"
-                  value={pattern}
-                  onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
-                    setPattern(e.target.value)
-                  }
-                  placeholder="e.g. YYYY/MM/"
-                  className="h-8 border-border bg-background/50 font-mono text-xs"
-                />
-
-                {/* Pattern Presets list */}
-                <div className="space-y-1">
-                  <span className="text-xs text-muted-foreground">
-                    Quick Presets:
+              {/* Step 1: Folders */}
+              <section className="space-y-2.5">
+                <h3 className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <span className="flex size-4 items-center justify-center rounded-full bg-muted text-2xs font-semibold text-muted-foreground tabular-nums">
+                    1
                   </span>
-                  <div className="flex flex-wrap gap-1">
-                    {PRESETS.map((preset) => (
+                  Folders
+                </h3>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Source Folders</Label>
+                  <SearchableFolderDialog
+                    selectedSources={selectedSources}
+                    onSelectSources={handleSourcesChange}
+                    libraryFolders={libraryFolders}
+                    allMediaCount={items.length}
+                  />
+                  {!currentSourceInfo.isScanned && selectedSources.length > 0 && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <ShieldAlert className="size-3.5 shrink-0" />
+                        Folder not indexed
+                      </span>
                       <Button
-                        key={preset.value}
-                        type="button"
                         variant="outline"
                         size="xs"
-                        className={cn(
-                          "rounded-md text-xs",
-                          pattern === preset.value
-                            ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/20"
-                            : "bg-background hover:bg-accent"
-                        )}
-                        onClick={() => setPattern(preset.value)}
+                        className="h-6 gap-1"
+                        onClick={handleScanCurrentSource}
+                        disabled={isScanning}
                       >
-                        {preset.label}
+                        {isScanning ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <ScanSearch className="size-3" />
+                        )}
+                        Scan Now
                       </Button>
-                    ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-muted-foreground">Destination Folder</Label>
+                  <div className="flex gap-2">
+                    <Input
+                      type="text"
+                      readOnly
+                      placeholder="Choose a folder..."
+                      value={destination}
+                      title={destination}
+                      className="h-8 flex-1 truncate border-border bg-background/50 text-xs"
+                    />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-8 shrink-0"
+                      onClick={handleSelectDest}
+                    >
+                      <FolderPlus className="mr-1 size-3.5" />
+                      Browse
+                    </Button>
                   </div>
                 </div>
+              </section>
 
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  Tokens:{" "}
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-primary">
-                    YYYY
-                  </code>
-                  ,{" "}
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-primary">
-                    MM
-                  </code>
-                  ,{" "}
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-primary">
-                    MMMM
-                  </code>
-                  ,{" "}
-                  <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-primary">
-                    DD
-                  </code>
-                </p>
-              </div>
+              {/* Step 2: Folder structure */}
+              <section className="space-y-2.5">
+                <h3 className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <span className="flex size-4 items-center justify-center rounded-full bg-muted text-2xs font-semibold text-muted-foreground tabular-nums">
+                    2
+                  </span>
+                  Folder Structure
+                </h3>
 
-              {/* Dynamic Preview path */}
-              <div className="space-y-2">
-                <Label className="flex items-center gap-1 text-xs font-semibold text-foreground">
-                  <Info className="size-3.5 text-muted-foreground" />
-                  Target Path Example
-                </Label>
-                <div className="overflow-x-auto rounded-lg border border-border bg-background/80 p-2.5 font-mono text-xs whitespace-nowrap shadow-inner">
-                  <span className="text-muted-foreground">
-                    {destination
-                      ? destination.split(/[\\/]/).pop() || destination
-                      : "Destination"}
-                  </span>
-                  <span className="text-muted-foreground/40">/</span>
-                  <span className="font-semibold text-primary">
-                    {getPatternPreview(pattern)}
-                  </span>
+                <div className="flex flex-wrap gap-1">
+                  {PRESETS.map((preset) => (
+                    <Button
+                      key={preset.value}
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      className={cn(
+                        "rounded-md text-xs",
+                        pattern === preset.value
+                          ? "bg-primary/10 text-primary hover:bg-primary/15"
+                          : "bg-background hover:bg-accent"
+                      )}
+                      onClick={() => setPattern(preset.value)}
+                    >
+                      {preset.label}
+                    </Button>
+                  ))}
                 </div>
-              </div>
 
-              {/* Preserves originals copy vs move */}
-              <div className="flex items-center justify-between rounded-lg border border-border bg-muted/10 p-3">
-                <div className="space-y-0.5">
-                  <Label
-                    htmlFor="preserve-switch"
-                    className="cursor-pointer text-xs font-semibold text-foreground"
-                  >
-                    Copy instead of Move
+                <div className="space-y-1.5">
+                  <Label htmlFor="organize-pattern" className="text-xs text-muted-foreground">
+                    Custom Pattern
                   </Label>
-                  <p className="text-xs leading-snug text-muted-foreground">
-                    Keep original files in source folder
+                  <Input
+                    id="organize-pattern"
+                    type="text"
+                    value={pattern}
+                    onChange={(e: React.ChangeEvent<HTMLInputElement>) =>
+                      setPattern(e.target.value)
+                    }
+                    placeholder="e.g. YYYY/MM/"
+                    className="h-8 border-border bg-background/50 text-xs"
+                  />
+                  <p className="truncate text-xs text-muted-foreground" title={getPatternPreview(pattern)}>
+                    e.g. {destination ? destinationName : "Destination"}/
+                    <span className="font-semibold text-foreground">{getPatternPreview(pattern)}</span>
                   </p>
                 </div>
-                <Switch
-                  id="preserve-switch"
-                  checked={preserveOriginals}
-                  onCheckedChange={(val: boolean) => {
-                    setPreserveOriginals(val)
-                    saveSettings({
-                      ...settings,
-                      organization: {
-                        ...settings.organization,
-                        preserveOriginals: val,
-                      },
-                    })
-                  }}
-                />
-              </div>
+              </section>
+
+              {/* Step 3: Mode */}
+              <section className="space-y-2.5">
+                <h3 className="flex items-center gap-2 text-xs font-semibold text-foreground">
+                  <span className="flex size-4 items-center justify-center rounded-full bg-muted text-2xs font-semibold text-muted-foreground tabular-nums">
+                    3
+                  </span>
+                  Mode
+                </h3>
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-2.5">
+                  <div className="space-y-0.5">
+                    <Label
+                      htmlFor="preserve-switch"
+                      className="cursor-pointer text-xs font-semibold text-foreground"
+                    >
+                      Copy instead of move
+                    </Label>
+                    <p className="text-xs leading-snug text-muted-foreground">
+                      Keeps the originals where they are
+                    </p>
+                  </div>
+                  <Switch
+                    id="preserve-switch"
+                    checked={preserveOriginals}
+                    onCheckedChange={(val: boolean) => {
+                      setPreserveOriginals(val)
+                      saveSettings({
+                        ...settings,
+                        organization: {
+                          ...settings.organization,
+                          preserveOriginals: val,
+                        },
+                      })
+                    }}
+                  />
+                </div>
+              </section>
             </CardContent>
 
-            <CardFooter className="flex shrink-0 justify-end border-t border-border bg-muted/10 p-4">
+            <CardFooter className="flex shrink-0 flex-col items-stretch gap-1.5 border-t border-border bg-muted/10 p-4">
               <Button
-                className="h-8 w-full cursor-pointer bg-primary px-4 py-2 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/95"
+                className="h-8 w-full cursor-pointer text-xs font-medium"
                 onClick={handlePreview}
-                disabled={
-                  isPlanning ||
-                  isExecuting ||
-                  !destination ||
-                  selectedSources.length === 0
-                }
+                disabled={isPlanning || isExecuting || previewBlocker !== null}
               >
                 {isPlanning ? (
                   <span className="flex items-center justify-center gap-2">
                     <Loader2 className="size-4 animate-spin" />
-                    Analyzing Target Paths...
+                    Building preview...
+                  </span>
+                ) : previewItems.length > 0 ? (
+                  <span className="flex items-center justify-center gap-2">
+                    <RefreshCw className="size-3.5" />
+                    Regenerate Preview
                   </span>
                 ) : (
-                  "Preview Organization"
+                  "Preview"
                 )}
               </Button>
+              {previewBlocker && !isExecuting && (
+                <p className="text-center text-xs text-muted-foreground">{previewBlocker}</p>
+              )}
             </CardFooter>
           </Card>
         </div>
 
         {/* Right Column: Dynamic Preview / State Container */}
         <div className="flex h-full max-h-full min-h-0 min-w-0 flex-1 flex-col">
-          {/* State 1: Executing Progress */}
-          {isExecuting && progress && (
+          {/* State 1: Executing */}
+          {isExecuting && (
             <Card className="flex h-full min-h-0 flex-1 flex-col justify-center border-border bg-card/65 p-8 shadow-sm">
-              <div className="mx-auto w-full max-w-md space-y-6 text-center">
-                <div className="mx-auto flex h-14 w-14 animate-pulse items-center justify-center rounded-full bg-primary/10 p-4 text-primary">
-                  <Loader2 className="h-7 w-7 animate-spin" />
+              <div className="mx-auto w-full max-w-md space-y-5 text-center">
+                <div className="mx-auto flex size-12 items-center justify-center rounded-full bg-sky-500/10 text-sky-600 dark:text-sky-400">
+                  <Loader2 className="size-6 animate-spin" />
                 </div>
-                <div className="space-y-2">
+                <div className="space-y-1">
                   <h3 className="text-sm font-semibold text-foreground">
-                    Executing File Organization
+                    {preserveOriginals ? "Copying files" : "Moving files"}
                   </h3>
-                  <p className="text-xs text-muted-foreground">
-                    Moving or copying files to their designated date structures.
-                    Please do not close the application.
-                  </p>
+                  <p className="text-xs text-muted-foreground">Keep Galleo open until this finishes.</p>
                 </div>
-                <div className="space-y-3 rounded-lg border border-border bg-background/50 p-4 shadow-inner">
-                  <div className="flex justify-between text-xs font-semibold">
-                    <span className="text-primary">Processed Files</span>
+                <div className="space-y-2 rounded-lg border border-border bg-background/50 p-4">
+                  <div className="flex justify-between text-xs font-semibold tabular-nums">
+                    <span className="text-muted-foreground">
+                      {progress?.processedCount ?? 0} of {progress?.totalCount ?? 0}
+                    </span>
                     <span>
-                      {progress.processedCount} / {progress.totalCount} (
-                      {Math.round(
-                        (progress.processedCount / progress.totalCount) * 100
-                      )}
-                      %)
+                      {progress && progress.totalCount > 0
+                        ? Math.round((progress.processedCount / progress.totalCount) * 100)
+                        : 0}
+                      %
                     </span>
                   </div>
                   <Progress
-                    value={(progress.processedCount / progress.totalCount) * 100}
+                    value={
+                      progress && progress.totalCount > 0
+                        ? (progress.processedCount / progress.totalCount) * 100
+                        : 0
+                    }
                     className="h-2 rounded-full bg-muted"
                   />
                   <div
                     className="truncate text-left text-xs text-muted-foreground"
-                    title={progress.currentFile}
+                    title={progress?.currentFile}
                   >
-                    {progress.currentFile || "Initializing first file..."}
+                    {progress?.currentFile || "Starting..."}
                   </div>
                 </div>
               </div>
             </Card>
           )}
 
-          {/* State 2: Planning (Loading Preview) */}
+          {/* State 2: Building the preview */}
           {!isExecuting && isPlanning && (
-            <Card className="flex h-full min-h-0 flex-1 flex-col items-center justify-center border-border bg-card/65 p-8 shadow-sm">
-              <div className="mx-auto w-full max-w-md space-y-4 text-center">
-                <div className="mx-auto flex h-14 w-14 animate-spin items-center justify-center rounded-full bg-muted p-4 text-muted-foreground">
-                  <Loader2 className="h-7 w-7" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-semibold text-foreground">
-                    Analyzing Exif Metadata & Planning
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    Reading media dates, resolving filename collisions, and mapping target folders...
-                  </p>
-                </div>
-              </div>
+            <Card className="flex h-full min-h-0 flex-1 flex-col border-border bg-card/65 shadow-sm">
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon" className="size-10">
+                    <span className="flex animate-spin">
+                      <Loader2 className="size-5" />
+                    </span>
+                  </EmptyMedia>
+                  <EmptyTitle className="text-sm">Building preview</EmptyTitle>
+                  <EmptyDescription className="text-xs">
+                    Reading media dates and resolving name collisions...
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
             </Card>
           )}
 
-          {/* State 3: Empty state when no preview generated */}
-          {!isExecuting && !isPlanning && previewItems.length === 0 && (
-            <Card className="flex h-full min-h-0 flex-1 flex-col items-center justify-center border-border bg-card/65 p-8 shadow-sm">
-              <div className="mx-auto w-full max-w-md space-y-4 text-center">
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-muted p-4 text-muted-foreground">
-                  <FolderOpen className="h-7 w-7" />
-                </div>
-                <div className="space-y-1">
-                  <h3 className="text-sm font-semibold text-foreground">
-                    No Preview Generated
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    Choose your <strong>Source Folder</strong> and <strong>Destination Directory</strong> on the left, then click <strong>Preview Organization</strong> to generate a complete visual plan.
-                  </p>
-                </div>
-              </div>
+          {/* State 3: Result of the last run */}
+          {!isExecuting && !isPlanning && previewItems.length === 0 && lastResult && (
+            <OrganizeResultCard result={lastResult} onDismiss={clearResult} />
+          )}
+
+          {/* State 4: Empty state */}
+          {!isExecuting && !isPlanning && previewItems.length === 0 && !lastResult && (
+            <Card className="flex h-full min-h-0 flex-1 flex-col border-border bg-card/65 shadow-sm">
+              <Empty>
+                <EmptyHeader>
+                  <EmptyMedia variant="icon">
+                    <FolderOpen />
+                  </EmptyMedia>
+                  <EmptyTitle className="text-sm">No preview yet</EmptyTitle>
+                  <EmptyDescription className="text-xs">
+                    Choose source and destination folders, then select Preview.
+                  </EmptyDescription>
+                </EmptyHeader>
+              </Empty>
             </Card>
           )}
 
-          {/* State 4: Preview items loaded */}
+          {/* State 5: Preview loaded */}
           {!isExecuting && !isPlanning && previewItems.length > 0 && (
             <Card className="flex h-full max-h-full min-h-0 min-w-0 flex-1 flex-col border-border bg-card/65 shadow-sm py-0 gap-0">
-              {/* Header with Stats and Metrics */}
               <CardHeader className="flex shrink-0 flex-col gap-3 border-b border-border px-4 py-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <CardTitle className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                      <Play className="size-4 fill-current text-primary" />
-                      Organization Preview Plan
-                    </CardTitle>
+                    <CardTitle className="text-xs font-semibold text-foreground">Preview</CardTitle>
                     <CardDescription className="mt-0.5 text-xs text-muted-foreground">
-                      Review proposed file migrations from source to destination.
+                      Where each file will go.
                     </CardDescription>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    {conflictCount > 0 ? (
-                      <Badge
-                        variant="destructive"
-                        className="flex shrink-0 items-center gap-1 px-2 py-0.5 text-xs"
-                      >
-                        <ShieldAlert className="h-3 w-3" />
-                        {conflictCount} conflicts
-                      </Badge>
-                    ) : (
-                      <Badge
-                        variant="outline"
-                        className="flex shrink-0 items-center gap-1 border-green-500/20 bg-green-500/5 px-2 py-0.5 text-xs text-green-500"
-                      >
-                        <CheckCircle2 className="h-3 w-3" />
-                        All ready
-                      </Badge>
-                    )}
-                  </div>
+                  {conflictCount > 0 ? (
+                    <Badge
+                      variant="secondary"
+                      className="flex shrink-0 items-center gap-1 bg-amber-500/10 px-2 py-0.5 text-xs text-amber-700 dark:text-amber-400"
+                    >
+                      <TriangleAlert className="size-3" />
+                      {conflictCount} {conflictCount === 1 ? "conflict" : "conflicts"}
+                    </Badge>
+                  ) : (
+                    <Badge
+                      variant="secondary"
+                      className="flex shrink-0 items-center gap-1 bg-emerald-500/10 px-2 py-0.5 text-xs text-emerald-700 dark:text-emerald-400"
+                    >
+                      <CheckCircle2 className="size-3" />
+                      No conflicts
+                    </Badge>
+                  )}
                 </div>
 
-                {/* Summary Info Strip */}
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-border/70 bg-background/50 px-3 py-2 text-xs">
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-muted-foreground">Source:</span>
-                    <span className="font-semibold text-foreground truncate max-w-48" title={currentSourceInfo.subtitle}>
+                {isPlanStale && (
+                  <div className="flex items-center justify-between gap-2 rounded-lg bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400">
+                    <span className="flex items-center gap-1.5 font-medium">
+                      <TriangleAlert className="size-3.5 shrink-0" />
+                      Settings changed. Regenerate the preview before applying.
+                    </span>
+                    <Button variant="outline" size="xs" className="h-6 gap-1" onClick={handlePreview}>
+                      <RefreshCw className="size-3" />
+                      Regenerate
+                    </Button>
+                  </div>
+                )}
+
+                {/* Summary strip */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-muted/40 px-3 py-2 text-xs">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="text-muted-foreground">From</span>
+                    <span className="max-w-48 truncate font-semibold text-foreground" title={currentSourceInfo.subtitle}>
                       {currentSourceInfo.label}
                     </span>
                   </div>
-                  <ArrowRight className="size-3 text-muted-foreground/60 shrink-0" />
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <span className="text-muted-foreground">Destination:</span>
-                    <span className="font-semibold text-foreground truncate max-w-48" title={destination}>
-                      {destination.split(/[\\/]/).pop() || destination}
+                  <ArrowRight className="size-3 shrink-0 text-muted-foreground/60" />
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <span className="text-muted-foreground">To</span>
+                    <span className="max-w-48 truncate font-semibold text-foreground" title={destination}>
+                      {destinationName}
                     </span>
                   </div>
-                  <div className="ml-auto flex items-center gap-3 text-muted-foreground">
+                  <div className="ml-auto flex items-center gap-3 text-muted-foreground tabular-nums">
+                    <span>{allFolderPaths.length} folders</span>
+                    <span>·</span>
                     <span>
-                      <strong>{allFolderPaths.length}</strong> folders
-                    </span>
-                    <span>•</span>
-                    <span>
-                      <strong>{previewItems.length}</strong> files (
-                      <span className="tabular-nums">{formatBytes(totalBytesPlanned)}</span>)
+                      {fileCountLabel} ({formatBytes(totalBytesPlanned)})
                     </span>
                   </div>
                 </div>
 
-                {/* Toolbar: Search & Filters */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  {/* Left: Search input */}
-                  <div className="relative min-w-48 flex-1 max-w-xs">
-                    <Search className="absolute left-2.5 top-2.5 size-3.5 text-muted-foreground" />
+                {/* Search & filters */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="relative max-w-xs min-w-48 flex-1">
+                    <Search className="absolute top-2.5 left-2.5 size-3.5 text-muted-foreground" />
                     <Input
                       placeholder="Search files or folders..."
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="h-8 pl-8 pr-8 text-xs border-border bg-background/50"
+                      className="h-8 border-border bg-background/50 pr-8 pl-8 text-xs"
                     />
                     {searchQuery && (
                       <Button
                         variant="ghost"
                         size="xs"
-                        className="absolute right-1 top-1 h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
+                        className="absolute top-1 right-1 h-6 w-6 p-0 text-muted-foreground hover:text-foreground"
                         onClick={() => setSearchQuery("")}
                       >
                         <X className="size-3" />
                       </Button>
                     )}
                   </div>
-
-                  {/* Right: Filter Pills */}
-                  <div className="flex items-center gap-1">
+                  <div className="flex items-center gap-1 tabular-nums">
                     <Button
                       variant={typeFilter === "all" ? "secondary" : "ghost"}
                       size="xs"
@@ -1539,7 +1691,7 @@ export const DateOrganizer: React.FC = () => {
                     </Button>
                     {conflictCount > 0 && (
                       <Button
-                        variant={typeFilter === "conflicts" ? "destructive" : "ghost"}
+                        variant={typeFilter === "conflicts" ? "secondary" : "ghost"}
                         size="xs"
                         className="h-7 text-xs"
                         onClick={() => setTypeFilter("conflicts")}
@@ -1567,17 +1719,22 @@ export const DateOrganizer: React.FC = () => {
                 </div>
               </CardHeader>
 
-              {/* Main Content: Tree View */}
-              <CardContent className="min-h-0 flex-1 border-b border-border bg-muted/5 p-0 overflow-hidden">
+              {/* Tree view */}
+              <CardContent className="min-h-0 flex-1 overflow-hidden border-b border-border bg-muted/5 p-0">
                 {filteredPreviewItems.length === 0 ? (
-                  <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-muted-foreground">
-                    <Search className="size-6 text-muted-foreground/60" />
-                    <span className="font-semibold text-foreground">No matching files</span>
-                    <span className="text-xs">No files match your current filter or search query.</span>
+                  <Empty>
+                    <EmptyHeader>
+                      <EmptyMedia variant="icon">
+                        <Search />
+                      </EmptyMedia>
+                      <EmptyTitle className="text-sm">No matching files</EmptyTitle>
+                      <EmptyDescription className="text-xs">
+                        Nothing matches the current search or filter.
+                      </EmptyDescription>
+                    </EmptyHeader>
                     <Button
                       variant="outline"
                       size="xs"
-                      className="mt-2"
                       onClick={() => {
                         setSearchQuery("")
                         setTypeFilter("all")
@@ -1585,7 +1742,7 @@ export const DateOrganizer: React.FC = () => {
                     >
                       Clear Filters
                     </Button>
-                  </div>
+                  </Empty>
                 ) : (
                   <OrganizeFolderTreeView
                     folderTree={folderTree}
@@ -1596,35 +1753,74 @@ export const DateOrganizer: React.FC = () => {
                 )}
               </CardContent>
 
-              {/* Footer Actions */}
-              <CardFooter className="flex shrink-0 justify-between gap-3 bg-muted/10 p-4">
-                <div className="text-xs text-muted-foreground">
-                  {preserveOriginals ? "Mode: Copying files" : "Mode: Moving files"} into date subfolders
-                </div>
-                <div className="flex items-center gap-3">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-8"
-                    onClick={() => setPreviewItems([])}
-                  >
-                    Cancel Plan
-                  </Button>
-                  <Button
-                    variant="default"
-                    size="sm"
-                    className="h-8 gap-2 bg-primary hover:bg-primary/95"
-                    onClick={handleExecute}
-                  >
-                    <Play className="size-3.5 fill-current" />
-                    Apply Organization Changes
-                  </Button>
-                </div>
+              {/* Footer actions */}
+              <CardFooter className="flex shrink-0 justify-end gap-3 bg-muted/10 p-4">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-8"
+                  onClick={() => setPreviewItems([])}
+                >
+                  Discard
+                </Button>
+                <Button
+                  size="sm"
+                  className="h-8 gap-2"
+                  onClick={() => setShowConfirm(true)}
+                  disabled={isPlanStale}
+                >
+                  <Play className="size-3.5 fill-current" />
+                  {modeVerb} {fileCountLabel}
+                </Button>
               </CardFooter>
             </Card>
           )}
         </div>
       </div>
+
+      <AlertDialog open={showConfirm} onOpenChange={setShowConfirm}>
+        <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-sm font-bold text-foreground">
+              {modeVerb} {fileCountLabel}?
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs text-muted-foreground">
+              {preserveOriginals
+                ? "Copies go into date folders; the originals stay where they are."
+                : "Files leave their current folders and go into date folders."}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-2 text-xs">
+            <div className="flex justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2">
+              <span className="text-muted-foreground">Destination</span>
+              <span className="truncate font-semibold text-foreground" title={destination}>
+                {destinationName}
+              </span>
+            </div>
+            <div className="flex justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2">
+              <span className="text-muted-foreground">Pattern</span>
+              <span className="font-semibold text-foreground">{pattern}</span>
+            </div>
+            <div className="flex justify-between gap-3 rounded-lg bg-muted/40 px-3 py-2 tabular-nums">
+              <span className="text-muted-foreground">Total size</span>
+              <span className="font-semibold text-foreground">{formatBytes(totalBytesPlanned)}</span>
+            </div>
+            {conflictCount > 0 && (
+              <div className="flex items-center gap-1.5 rounded-lg bg-amber-500/10 px-3 py-2 text-amber-700 dark:text-amber-400">
+                <TriangleAlert className="size-3.5 shrink-0" />
+                {conflictCount} {conflictCount === 1 ? "conflict" : "conflicts"}: existing files are never overwritten.
+              </div>
+            )}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="h-8 text-xs">Cancel</AlertDialogCancel>
+            <AlertDialogAction className="h-8 gap-2 text-xs" onClick={handleConfirmExecute}>
+              <Play className="size-3.5 fill-current" />
+              {modeVerb} {fileCountLabel}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <MediaPreview
         item={previewItem}
@@ -1634,7 +1830,7 @@ export const DateOrganizer: React.FC = () => {
       />
 
       <Dialog open={showHelpDialog} onOpenChange={setShowHelpDialog}>
-        <DialogContent className="max-w-md border-border bg-card/95 font-sans text-xs text-foreground backdrop-blur-md">
+        <DialogContent className="max-w-md border-border bg-card font-sans text-xs text-foreground">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-sm font-bold">
               <Info className="h-4 w-4 text-primary" />
@@ -1647,7 +1843,7 @@ export const DateOrganizer: React.FC = () => {
           <div className="space-y-4 py-2 text-xs leading-relaxed">
             <div className="space-y-1">
               <h4 className="font-semibold text-foreground flex items-center gap-1.5">
-                <Badge variant="outline" className="border-emerald-500/20 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 text-xs">EXIF</Badge>
+                <Badge variant="secondary" className="bg-emerald-500/10 text-xs text-emerald-700 dark:text-emerald-400">EXIF</Badge>
                 1. Exif Date Extraction
               </h4>
               <p className="text-muted-foreground">
@@ -1656,7 +1852,7 @@ export const DateOrganizer: React.FC = () => {
             </div>
             <div className="space-y-1">
               <h4 className="font-semibold text-foreground flex items-center gap-1.5">
-                <Badge variant="outline" className="border-sky-500/20 bg-sky-500/10 text-sky-600 dark:text-sky-400 text-xs">Name</Badge>
+                <Badge variant="secondary" className="bg-sky-500/10 text-xs text-sky-700 dark:text-sky-400">Name</Badge>
                 2. Filename Date Parsing
               </h4>
               <p className="text-muted-foreground">
@@ -1665,7 +1861,7 @@ export const DateOrganizer: React.FC = () => {
             </div>
             <div className="space-y-1">
               <h4 className="font-semibold text-foreground flex items-center gap-1.5">
-                <Badge variant="outline" className="border-amber-500/20 bg-amber-500/10 text-amber-600 dark:text-amber-400 text-xs">File</Badge>
+                <Badge variant="secondary" className="bg-amber-500/10 text-xs text-amber-700 dark:text-amber-400">File</Badge>
                 3. System File Dates (Fallback)
               </h4>
               <p className="text-muted-foreground">
@@ -1678,14 +1874,15 @@ export const DateOrganizer: React.FC = () => {
               </h4>
               <p className="text-muted-foreground">
                 Files are neatly filed into your chosen subfolder pattern (e.g.{" "}
-                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-primary">
-                  YYYY/MM - MMMM/
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
+                  YYYY/
                 </code>{" "}
                 creates folders like{" "}
-                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-primary">
-                  2026/06 - June/
+                <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">
+                  2026/
                 </code>
-                ).
+                ). Tokens: <code>YYYY</code> year, <code>MM</code> month number, <code>MMMM</code> month
+                name, <code>DD</code> day.
               </p>
             </div>
           </div>

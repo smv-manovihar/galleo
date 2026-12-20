@@ -1,6 +1,7 @@
 import { BrowserWindow } from "electron"
 import fs from "fs/promises"
 import nodeFs from "fs"
+import os from "os"
 import path from "path"
 import crypto from "crypto"
 import { MediaRepository } from "../repositories/media.repository"
@@ -563,13 +564,21 @@ export class ScannerService {
         let scannedCount = 0
         let lastProgressTime = 0
         const batchSize = settings.performance.scanBatchSize || 50
-        const concurrency = Math.max(
+        const configuredConcurrency = Math.max(
           1,
           typeof settings.performance.maxConcurrentOps === "number" &&
             settings.performance.maxConcurrentOps > 0
             ? settings.performance.maxConcurrentOps
             : 4
         )
+        // Each in-flight job holds at most one reduced-size photo decode (sharp) or one keyframe-only
+        // ffmpeg decode (2 threads, 120px output), a few hundred MB at worst. Budget ~1.5 GB of system
+        // RAM per slot so 8 GB machines get 4 slots instead of the full core count.
+        const memoryBoundConcurrency = Math.max(
+          1,
+          Math.floor(os.totalmem() / (1.5 * 1024 ** 3))
+        )
+        const concurrency = Math.min(configuredConcurrency, memoryBoundConcurrency)
 
         const sendProgressThrottled = (file: ScanFileData, force = false) => {
           const now = Date.now()
@@ -625,12 +634,18 @@ export class ScannerService {
                   (cached.dateModified === file.mtime ||
                     (cachedMtimeMs > 0 && Math.abs(cachedMtimeMs - fileMtimeMs) < 2000))
 
+                // Videos indexed while ffprobe was failing have no duration (stored as 0); without it their
+                // fingerprints were taken from the opening seconds and duplicate matching ignored length.
+                const isVideoMissingDuration =
+                  file.mediaType === "video" && !(cached?.duration && cached.duration > 0)
+
                 // Cache hit: size AND mtime both match, thumbnail format is current, and exactHash + quality are computed
                 if (
                   cached &&
                   cached.size === file.size &&
                   isMtimeMatch &&
                   !isOldThumb &&
+                  !isVideoMissingDuration &&
                   Boolean(cached.exactHash) &&
                   Boolean(cached.quality)
                 ) {

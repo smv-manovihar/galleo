@@ -32,7 +32,10 @@ describe("useSessionStore", () => {
       updateMediaOrientation: vi.fn().mockResolvedValue(undefined),
       getMediaItems: vi.fn().mockResolvedValue([]),
       clearSession: vi.fn().mockResolvedValue(undefined),
-      trashFiles: vi.fn().mockResolvedValue({ ok: true, value: undefined }),
+      trashFiles: vi.fn().mockResolvedValue({
+        ok: true,
+        data: { successfulPaths: [], failures: [] },
+      }),
     }
 
     if (typeof globalThis.window === "undefined") {
@@ -179,12 +182,78 @@ describe("useSessionStore", () => {
     expect(useMediaStore.getState().items[1].reviewState).toBe("pending")
   })
 
+  it("leaves the items array untouched on a decision and moves only the review counts", async () => {
+    const items = [createMockItem("a"), createMockItem("b"), createMockItem("c")]
+    useMediaStore.getState().setItems(items)
+    await useSessionStore.getState().initSession("C:/Photos", 3)
+    const itemsBefore = useMediaStore.getState().items
+    expect(useMediaStore.getState().cachedMetrics.pendingCount).toBe(3)
+
+    await useSessionStore.getState().submitDecision("a", "keep", items[0], "culling")
+    await useSessionStore.getState().submitDecision("b", "delete", items[1], "culling")
+
+    expect(useMediaStore.getState().items).toBe(itemsBefore)
+    expect(useMediaStore.getState().cachedMetrics).toMatchObject({
+      keptCount: 1,
+      trashCount: 1,
+      pendingCount: 1,
+      reviewedCount: 2,
+      reviewProgress: 67,
+    })
+
+    await useSessionStore.getState().undo("culling")
+
+    expect(useMediaStore.getState().cachedMetrics).toMatchObject({
+      keptCount: 1,
+      trashCount: 0,
+      pendingCount: 2,
+      reviewedCount: 1,
+      reviewProgress: 33,
+    })
+  })
+
+  it("keeps review counts correct through a batch decision and its undo", async () => {
+    const items = [createMockItem("a"), createMockItem("b"), createMockItem("c")]
+    useMediaStore.getState().setItems(items)
+    await useSessionStore.getState().initSession("C:/Photos", 3)
+
+    await useSessionStore.getState().submitBatchDecisions(
+      [
+        { mediaId: "a", state: "keep" },
+        { mediaId: "b", state: "delete" },
+        { mediaId: "c", state: "delete" },
+      ],
+      "duplicates",
+      "batch_counts"
+    )
+
+    expect(useMediaStore.getState().cachedMetrics).toMatchObject({
+      keptCount: 1,
+      trashCount: 2,
+      pendingCount: 0,
+      reviewProgress: 100,
+    })
+
+    await useSessionStore.getState().undo("duplicates")
+
+    expect(useMediaStore.getState().cachedMetrics).toMatchObject({
+      keptCount: 0,
+      trashCount: 0,
+      pendingCount: 3,
+      reviewedCount: 0,
+      reviewProgress: 0,
+    })
+  })
+
   it("successfully commits deletions and purges items even when checkpoint is null", async () => {
     const item1 = createMockItem("item1", { reviewState: "delete" })
     const item2 = createMockItem("item2", { reviewState: "keep" })
     useMediaStore.setState({ items: [item1, item2] })
 
-    const mockTrashFiles = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+    const mockTrashFiles = vi.fn().mockResolvedValue({
+      ok: true,
+      data: { successfulPaths: [item1.path], failures: [] },
+    })
     window.api.trashFiles = mockTrashFiles
 
     expect(useSessionStore.getState().checkpoint).toBeNull()
@@ -206,7 +275,10 @@ describe("useSessionStore", () => {
     const item2 = createMockItem("item2", { reviewState: "delete" })
     useMediaStore.setState({ items: [item1, item2] })
 
-    const mockTrashFiles = vi.fn().mockResolvedValue({ ok: true, value: undefined })
+    const mockTrashFiles = vi.fn().mockResolvedValue({
+      ok: true,
+      data: { successfulPaths: [item1.path, item2.path], failures: [] },
+    })
     window.api.trashFiles = mockTrashFiles
 
     await useSessionStore.getState().initSession("C:/Photos", 2)
@@ -218,5 +290,43 @@ describe("useSessionStore", () => {
     expect(mockTrashFiles).toHaveBeenCalledWith([item1.path, item2.path])
     expect(result.successCount).toBe(2)
     expect(useMediaStore.getState().items).toHaveLength(0)
+  })
+
+  it("keeps items whose trash failed and reports the failure reason", async () => {
+    const item1 = createMockItem("item1", { reviewState: "delete" })
+    const item2 = createMockItem("item2", { reviewState: "delete" })
+    useMediaStore.setState({ items: [item1, item2] })
+
+    window.api.trashFiles = vi.fn().mockResolvedValue({
+      ok: true,
+      data: {
+        successfulPaths: [item1.path],
+        failures: [{ path: item2.path, reason: "File is in use by another program" }],
+      },
+    })
+
+    const result = await useSessionStore.getState().commitDeletions()
+
+    expect(result.successCount).toBe(1)
+    expect(result.failedPaths).toEqual([item2.path])
+    expect(result.failureReason).toBe("File is in use by another program")
+    expect(useMediaStore.getState().items.map((i) => i.id)).toEqual(["item2"])
+  })
+
+  it("keeps all items when the trash call itself fails", async () => {
+    const item1 = createMockItem("item1", { reviewState: "delete" })
+    useMediaStore.setState({ items: [item1] })
+
+    window.api.trashFiles = vi.fn().mockResolvedValue({
+      ok: false,
+      error: { code: "UNKNOWN", message: "Delete operation crashed" },
+    })
+
+    const result = await useSessionStore.getState().commitDeletions()
+
+    expect(result.successCount).toBe(0)
+    expect(result.failedPaths).toEqual([item1.path])
+    expect(result.failureReason).toBe("Delete operation crashed")
+    expect(useMediaStore.getState().items).toHaveLength(1)
   })
 })

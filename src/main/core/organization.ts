@@ -113,6 +113,8 @@ export function planOrganization(params: {
 
   // Keep track of assigned files by target directory in this execution batch
   const assignedFilesByDir = new Map<string, Set<string>>()
+  // Occupied names per target directory (existing on disk + assigned in this batch), built once per directory
+  const occupiedNamesByDir = new Map<string, Set<string>>()
 
   for (const item of items) {
     const date = new Date(item.dateTarget)
@@ -131,26 +133,31 @@ export function planOrganization(params: {
       ? `${normalizedDest}/${folderFragment}`.toLowerCase()
       : folderFragment.toLowerCase()
 
-    const existingInDir = existingFilesByDir.get(targetFolderLower)
-    const assignedInDir = assignedFilesByDir.get(targetFolderLower)
-
-    const siblingNames = new Set<string>()
-    if (existingInDir) {
-      for (const name of existingInDir) siblingNames.add(name)
+    let occupiedNames = occupiedNamesByDir.get(targetFolderLower)
+    if (!occupiedNames) {
+      occupiedNames = new Set(existingFilesByDir.get(targetFolderLower))
+      occupiedNamesByDir.set(targetFolderLower, occupiedNames)
     }
-    if (assignedInDir) {
-      for (const name of assignedInDir) siblingNames.add(name)
-    }
-
-    // Resolve conflict (e.g. photo.jpg -> photo_1.jpg if target file already exists)
-    const finalFilename = resolveFilenameConflict(item.name, siblingNames)
-
-    // Track assigned filename in this directory
     let assignedSet = assignedFilesByDir.get(targetFolderLower)
     if (!assignedSet) {
       assignedSet = new Set()
       assignedFilesByDir.set(targetFolderLower, assignedSet)
     }
+
+    // A file that already sits at its target keeps its name instead of being renamed against itself
+    const ownNameLower = item.name.toLowerCase()
+    const isAlreadyInPlace =
+      normalizedDest !== "" &&
+      item.path.replace(/\\/g, "/").toLowerCase() === `${targetFolderLower}${ownNameLower}` &&
+      !assignedSet.has(ownNameLower)
+
+    // Resolve conflict (e.g. photo.jpg -> photo_1.jpg if target file already exists)
+    const finalFilename = isAlreadyInPlace
+      ? item.name
+      : resolveFilenameConflict(item.name, occupiedNames)
+
+    // Track assigned filename in this directory
+    occupiedNames.add(finalFilename.toLowerCase())
     assignedSet.add(finalFilename.toLowerCase())
 
     const relativePath = `${folderFragment}${finalFilename}`
@@ -160,7 +167,7 @@ export function planOrganization(params: {
 
     const isConflict = normalizedDest
       ? existingFilePaths.has(targetPath.toLowerCase()) ||
-        item.path.toLowerCase() === targetPath.toLowerCase()
+        item.path.replace(/\\/g, "/").toLowerCase() === targetPath.toLowerCase()
       : false
 
     result.push({

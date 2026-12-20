@@ -1,4 +1,4 @@
-import React, { useCallback } from "react"
+import React, { useCallback, useRef } from "react"
 import { Volume2, VolumeX } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Slider } from "@/components/ui/slider"
@@ -12,6 +12,11 @@ import {
   HoverCardTrigger,
   HoverCardContent,
 } from "@/components/ui/hover-card"
+
+import { ShortcutHint } from "../../common/ShortcutHint"
+// Matches the slider step; one mouse-wheel notch (~100px of deltaY) moves one step
+const VOLUME_STEP = 0.05
+const WHEEL_DELTA_PER_STEP = 100
 
 interface VideoVolumeControlProps {
   volume: number
@@ -35,6 +40,9 @@ export const VideoVolumeControl: React.FC<VideoVolumeControlProps> = React.memo(
     onVolumeChange,
     onToggleMute,
   }) => {
+    // Trackpads send many small deltas; accumulate them into whole volume steps
+    const wheelDeltaRef = useRef(0)
+
     const handleSliderChange = useCallback(
       (val: number[]) => {
         const v = val[0]
@@ -51,10 +59,26 @@ export const VideoVolumeControl: React.FC<VideoVolumeControlProps> = React.memo(
       [onToggleMute]
     )
 
+    const handleWheel = useCallback(
+      (e: React.WheelEvent) => {
+        // Scrolling over the volume control adjusts volume instead of zooming the video
+        e.stopPropagation()
+        wheelDeltaRef.current += e.deltaY
+        const steps = Math.trunc(wheelDeltaRef.current / WHEEL_DELTA_PER_STEP)
+        if (steps === 0) return
+        wheelDeltaRef.current -= steps * WHEEL_DELTA_PER_STEP
+
+        const base = isMuted ? 0 : volume
+        const next = Math.min(1, Math.max(0, Math.round((base - steps * VOLUME_STEP) * 100) / 100))
+        onVolumeChange(next, next === 0)
+      },
+      [isMuted, volume, onVolumeChange]
+    )
+
     const displayVolume = isMuted ? 0 : volume
 
     return (
-      <div className="relative flex items-center">
+      <div className="relative flex items-center" onWheel={handleWheel}>
         {isNarrow ? (
           <HoverCard openDelay={50} closeDelay={150}>
             <HoverCardTrigger asChild>
@@ -106,7 +130,7 @@ export const VideoVolumeControl: React.FC<VideoVolumeControlProps> = React.memo(
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top" container={containerElement ?? undefined}>
-                {isMuted || volume === 0 ? "Unmute (M)" : "Mute (M)"}
+                <ShortcutHint label={isMuted || volume === 0 ? "Unmute" : "Mute"} keys={["M"]} />
               </TooltipContent>
             </Tooltip>
             <div className="ml-1 hidden w-20 sm:block">

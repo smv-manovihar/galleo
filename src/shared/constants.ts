@@ -120,7 +120,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
     minResolution: 300 * 300, // below 90,000 pixels is considered small
   },
   organization: {
-    folderPattern: "YYYY/MM - MMMM/",
+    folderPattern: "YYYY/",
     conflictResolution: "rename",
     preserveOriginals: false,
     duplicateStrategy: "keep_most_grouped",

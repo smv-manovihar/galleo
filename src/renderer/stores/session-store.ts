@@ -1,3 +1,4 @@
+import { useMemo } from "react"
 import { create } from "zustand"
 import { toast } from "sonner"
 import type { UseBoundStore, StoreApi } from "zustand"
@@ -6,7 +7,7 @@ import type {
   UndoableAction,
 } from "../../shared/types/session"
 import type { MediaItem } from "../../shared/types/media"
-import { useMediaStore } from "./media-store"
+import { useMediaStore, getItemIndex } from "./media-store"
 
 export interface TrashingProgress {
   isActive: boolean
@@ -48,7 +49,11 @@ export interface SessionState {
   ) => Promise<void>
   commitDeletions: (
     specificMediaIds?: string[]
-  ) => Promise<{ successCount: number; failedPaths: string[] | null }>
+  ) => Promise<{
+    successCount: number
+    failedPaths: string[] | null
+    failureReason?: string
+  }>
   startTrashingInBackground: (
     specificMediaIds?: string[],
     label?: string
@@ -301,8 +306,8 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
       undoStack: updatedUndoStack,
     })
 
-    // Update media store review state synchronously
-    useMediaStore.getState().updateItemReviewStates({ [mediaId]: state })
+    // Items stay untouched (components layer decisions on top); only the review counts move
+    useMediaStore.getState().applyDecisionMetrics([mediaId], decisions, updatedDecisions)
 
     // Schedule debounced checkpoint save in background (non-blocking)
     scheduleCheckpointSave(updatedCheckpoint)
@@ -329,8 +334,7 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
       batchId || `batch_${now}_${Math.random().toString(36).substr(2, 9)}`
     const newActions: UndoableAction[] = []
     const updatedDecisions = { ...decisions }
-    const mediaStore = useMediaStore.getState()
-    const itemMap = new Map(mediaStore.items.map((i: MediaItem) => [i.id, i]))
+    const itemMap = getItemIndex(useMediaStore.getState().items)
 
     for (const { mediaId, state, prevState } of updates) {
       const item = itemMap.get(mediaId)
@@ -372,9 +376,12 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
       undoStack: updatedUndoStack,
     })
 
-    // Update media store review states synchronously
-    const updateMap = new Map(updates.map((u) => [u.mediaId, u.state]))
-    useMediaStore.getState().updateItemReviewStates(updateMap)
+    // Items stay untouched (components layer decisions on top); only the review counts move
+    useMediaStore.getState().applyDecisionMetrics(
+      updates.map((u) => u.mediaId),
+      decisions,
+      updatedDecisions
+    )
 
     // Schedule debounced checkpoint save in background (non-blocking)
     scheduleCheckpointSave(updatedCheckpoint)
@@ -479,6 +486,7 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
       decisions: updatedDecisions,
       undoStack: nextStack,
     })
+    useMediaStore.getState().applyDecisionMetrics(actionMap.keys(), decisions, updatedDecisions)
 
     // Schedule debounced checkpoint save in background (non-blocking)
     scheduleCheckpointSave(updatedCheckpoint)
@@ -536,6 +544,7 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
       undoStack: updatedUndoStack,
       checkpoint: updatedCheckpoint,
     })
+    useMediaStore.getState().applyDecisionMetrics(mediaIds, decisions, updatedDecisions)
 
     // Schedule debounced checkpoint save
     scheduleCheckpointSave(updatedCheckpoint)
@@ -579,23 +588,29 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
 
     let successCount = 0
     let failedPaths: string[] | null = null
+    let failureReason: string | undefined
+    let trashedIds: string[] = []
 
     if (pathsToDelete.length > 0) {
       const res = await window.api.trashFiles(pathsToDelete)
       if (res.ok) {
-        successCount = pathsToDelete.length
+        const successSet = new Set(res.data.successfulPaths)
+        trashedIds = idsToTrash.filter((_, idx) => successSet.has(pathsToDelete[idx]))
+        successCount = trashedIds.length
+        if (res.data.failures.length > 0) {
+          failedPaths = res.data.failures.map((f) => f.path)
+          failureReason = res.data.failures[0].reason
+        }
       } else {
-        const data = (res as { error?: { data?: { successfulPaths?: string[] } } })?.error?.data
-        const successful = data?.successfulPaths || []
-        successCount = successful.length
-        const successSet = new Set(successful)
-        failedPaths = pathsToDelete.filter((p) => !successSet.has(p))
+        failedPaths = [...pathsToDelete]
+        failureReason =
+          res.error.code === "UNKNOWN" ? res.error.message : res.error.code
       }
     }
 
-    // Synchronously purge trashed items from media store memory
-    if (idsToTrash.length > 0) {
-      mediaStore.removeItems(idsToTrash)
+    // Synchronously purge only the items that actually left disk
+    if (trashedIds.length > 0) {
+      mediaStore.removeItems(trashedIds)
     }
 
     if (checkpoint) {
@@ -613,7 +628,7 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
           (action) => !targetSet.has(action.mediaId)
         )
 
-        const newIndex = Math.max(0, checkpoint.currentIndex - idsToTrash.length)
+        const newIndex = Math.max(0, checkpoint.currentIndex - trashedIds.length)
 
         const updatedCheckpoint: SessionCheckpoint = {
           ...checkpoint,
@@ -674,7 +689,7 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
       set({ isCommitting: false })
     }
 
-    return { successCount, failedPaths }
+    return { successCount, failedPaths, failureReason }
   },
 
   startTrashingInBackground: async (
@@ -719,7 +734,8 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
     }
 
     try {
-      const { successCount, failedPaths } = await get().commitDeletions(specificMediaIds)
+      const { successCount, failedPaths, failureReason } =
+        await get().commitDeletions(specificMediaIds)
       set((state) => ({
         trashingProgress: state.trashingProgress
           ? {
@@ -734,7 +750,7 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
       if (failedPaths && failedPaths.length > 0) {
         toast.error("Trashing complete with issues", {
           id: toastId,
-          description: `Moved ${successCount} file${successCount !== 1 ? "s" : ""} to trash, ${failedPaths.length} failed.`,
+          description: `Moved ${successCount} file${successCount !== 1 ? "s" : ""} to trash, ${failedPaths.length} failed${failureReason ? `: ${failureReason}` : "."}`,
         })
       } else {
         toast.success("Trashing complete", {
@@ -868,3 +884,14 @@ if (typeof window !== "undefined" && window.api?.onTrashComplete) {
   })
 }
 
+/**
+ * The item as the UI should show it: this session's decision layered over the stored review state.
+ * Decisions no longer rewrite `items`, so anything rendering review state reads it through here.
+ */
+export function useReviewedItem(item: MediaItem): MediaItem {
+  const decision = useSessionStore((s) => s.decisions[item.id])
+  return useMemo(
+    () => (decision && decision !== item.reviewState ? { ...item, reviewState: decision } : item),
+    [item, decision]
+  )
+}

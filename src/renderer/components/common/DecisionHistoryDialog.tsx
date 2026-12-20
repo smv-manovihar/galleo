@@ -276,6 +276,8 @@ const VirtualizedHistoryList = memo(
   }
 )
 
+const NO_ITEMS: MediaItem[] = []
+
 export interface DecisionHistoryDialogProps {
   isOpen: boolean
   onOpenChange: (open: boolean) => void
@@ -287,7 +289,8 @@ export interface DecisionHistoryDialogProps {
 export const DecisionHistoryDialog: React.FC<
   DecisionHistoryDialogProps
 > = ({ isOpen, onOpenChange, items, onBulkAction, onSingleAction }) => {
-  const storeItems = useMediaStore((s) => s.items)
+  // Closed dialogs skip the library subscription so decisions don't re-render them
+  const storeItems = useMediaStore((s) => (isOpen ? s.items : NO_ITEMS))
   const [previewItem, setPreviewItem] = useState<MediaItem | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
 

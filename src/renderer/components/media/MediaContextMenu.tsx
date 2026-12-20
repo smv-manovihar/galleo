@@ -111,7 +111,7 @@ export const MediaContextMenu: React.FC<MediaContextMenuProps> = ({
         left: posX,
         zIndex: 9999,
       }}
-      className="relative z-50 w-48 animate-in fade-in-0 zoom-in-95 rounded-lg border border-border/80 bg-popover/70 p-1 font-sans text-xs text-popover-foreground shadow-2xl ring-1 ring-foreground/10 duration-100 select-none backdrop-blur-2xl backdrop-saturate-150 before:pointer-events-none before:absolute before:inset-0 before:-z-1 before:rounded-[inherit] before:backdrop-blur-2xl before:backdrop-saturate-150"
+      className="relative z-50 w-48 animate-in fade-in-0 zoom-in-95 rounded-lg border border-border/80 bg-popover p-1 font-sans text-xs text-popover-foreground shadow-2xl ring-1 ring-foreground/10 duration-100 select-none"
       onClick={(e) => e.stopPropagation()}
       onContextMenu={(e) => e.preventDefault()}
     >

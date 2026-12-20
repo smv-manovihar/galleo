@@ -97,6 +97,11 @@ export interface TrashStatusPayload {
   progress: TrashProgressPayload | null
 }
 
+export interface TrashResultPayload {
+  successfulPaths: string[]
+  failures: { path: string; reason: string }[]
+}
+
 export interface TrashCompletePayload {
   successCount: number
   failedPaths: string[] | null
@@ -241,7 +246,7 @@ export interface GalleoAPI {
   getTrashStatus: () => Promise<TrashStatusPayload>
   openFile: (path: string) => Promise<Result<void>>
   showFile: (path: string) => Promise<Result<void>>
-  trashFiles: (paths: string[]) => Promise<Result<void>>
+  trashFiles: (paths: string[]) => Promise<Result<TrashResultPayload>>
   resetApp: (options: {
     settings?: boolean
     database?: boolean

@@ -42,6 +42,7 @@ const mockPurgeMediaThumbnailFiles = vi.fn().mockResolvedValue(undefined)
 
 vi.mock("../../infrastructure/image-processor", () => ({
   purgeMediaThumbnailFiles: (...args: unknown[]) => mockPurgeMediaThumbnailFiles(...args),
+  resolveThumbnailPath: (p: string | null | undefined) => p ?? undefined,
 }))
 
 vi.mock("../../infrastructure/database", () => ({

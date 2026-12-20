@@ -360,6 +360,18 @@ export const DuplicateAuditPage: React.FC = () => {
     }
   }, [activeRootPath, items.length, manualReviewGroups, setActiveTab])
 
+  // Persist the review position after scrubbing settles, outside the state updater
+  useEffect(() => {
+    if (!activeRootPath) return
+    const timer = window.setTimeout(() => {
+      localStorage.setItem(
+        `duplicates_manual_group_index_${activeRootPath}`,
+        manualGroupIndex.toString()
+      )
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [manualGroupIndex, activeRootPath])
+
   const handleTabChange = useCallback(
     (tab: "auto" | "manual") => {
       startTransition(() => {
@@ -374,19 +386,9 @@ export const DuplicateAuditPage: React.FC = () => {
 
   const handleGroupIndexChange = useCallback(
     (indexOrUpdater: number | ((prev: number) => number)) => {
-      setManualGroupIndex((prev) => {
-        const next =
-          typeof indexOrUpdater === "function" ? indexOrUpdater(prev) : indexOrUpdater
-        if (activeRootPath) {
-          localStorage.setItem(
-            `duplicates_manual_group_index_${activeRootPath}`,
-            next.toString()
-          )
-        }
-        return next
-      })
+      setManualGroupIndex(indexOrUpdater)
     },
-    [activeRootPath]
+    []
   )
 
   const isScanned = useSettingsStore((s) =>
@@ -454,7 +456,7 @@ export const DuplicateAuditPage: React.FC = () => {
           <div className="pointer-events-none absolute top-3 inset-x-0 z-30 flex justify-center px-4">
             <TabsList
               variant={"animated"}
-              className="pointer-events-auto h-11 rounded-xl border border-border/80 bg-card/60 p-1 shadow-xl backdrop-blur-xl ring-1 ring-foreground/5"
+              className="pointer-events-auto h-11 rounded-xl border border-border/80 bg-card/95 p-1 shadow-xl ring-1 ring-foreground/5"
             >
               <TabsTrigger
                 value="auto"

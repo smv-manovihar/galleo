@@ -32,11 +32,72 @@ interface MockUndoRow {
 const mockSessions = new Map<string, MockSessionRow>()
 const mockDecisions: MockDecisionRow[] = []
 const mockUndoActions: MockUndoRow[] = []
+// Rows written by the incremental save path, to assert unchanged rows are left alone
+const mockRowWrites: string[] = []
 
 vi.mock("../../infrastructure/database", () => ({
   initDatabase: () => ({
     prepare: (sql: string) => {
       const normalizedSql = sql.trim().replace(/\s+/g, " ")
+
+      if (normalizedSql.includes("SELECT COUNT(*) AS n FROM session_decisions WHERE session_id = ?")) {
+        return { get: (sessionId: string) => ({ n: mockDecisions.filter((d) => d.session_id === sessionId).length }) }
+      }
+
+      if (normalizedSql.includes("SELECT COUNT(*) AS n FROM undo_actions WHERE session_id = ?")) {
+        return { get: (sessionId: string) => ({ n: mockUndoActions.filter((u) => u.session_id === sessionId).length }) }
+      }
+
+      if (normalizedSql.includes("INSERT OR REPLACE INTO session_decisions")) {
+        return {
+          run: (sessionId: string, mediaId: string, decision: string) => {
+            mockRowWrites.push(`decision:${mediaId}`)
+            const existing = mockDecisions.find((d) => d.session_id === sessionId && d.media_id === mediaId)
+            if (existing) existing.decision = decision
+            else mockDecisions.push({ session_id: sessionId, media_id: mediaId, decision })
+          },
+        }
+      }
+
+      if (normalizedSql.includes("DELETE FROM session_decisions WHERE session_id = ? AND media_id = ?")) {
+        return {
+          run: (sessionId: string, mediaId: string) => {
+            mockRowWrites.push(`decision-delete:${mediaId}`)
+            const idx = mockDecisions.findIndex((d) => d.session_id === sessionId && d.media_id === mediaId)
+            if (idx >= 0) mockDecisions.splice(idx, 1)
+          },
+        }
+      }
+
+      if (normalizedSql.includes("INSERT OR REPLACE INTO undo_actions")) {
+        return {
+          run: (...args: (string | number)[]) => {
+            const row: MockUndoRow = {
+              id: String(args[0]),
+              session_id: String(args[1]),
+              media_id: String(args[2]),
+              type: String(args[3]),
+              timestamp: Number(args[4]),
+              previous_state: String(args[5]),
+              new_state: String(args[6]),
+            }
+            mockRowWrites.push(`undo:${row.id}`)
+            const idx = mockUndoActions.findIndex((u) => u.id === row.id)
+            if (idx >= 0) mockUndoActions[idx] = row
+            else mockUndoActions.push(row)
+          },
+        }
+      }
+
+      if (normalizedSql.includes("DELETE FROM undo_actions WHERE id = ?")) {
+        return {
+          run: (id: string) => {
+            mockRowWrites.push(`undo-delete:${id}`)
+            const idx = mockUndoActions.findIndex((u) => u.id === id)
+            if (idx >= 0) mockUndoActions.splice(idx, 1)
+          },
+        }
+      }
 
       if (normalizedSql.includes("SELECT session_id FROM sessions WHERE LOWER(folder_path) = ?")) {
         return {
@@ -215,6 +276,72 @@ describe("SessionRepository Checkpoint & Undo Stack Persistence", () => {
     mockSessions.clear()
     mockDecisions.length = 0
     mockUndoActions.length = 0
+    mockRowWrites.length = 0
+  })
+
+  const action = (id: string, mediaId: string, reviewState: "keep" | "delete", timestamp: number): UndoableAction => ({
+    id,
+    type: reviewState === "keep" ? "mark-keep" : "mark-delete",
+    mediaId,
+    timestamp,
+    previousState: { reviewState: "pending" },
+    newState: { reviewState, source: "culling" },
+  })
+
+  it("after the first save, writes only the decision and undo rows that changed", () => {
+    const base: SessionCheckpoint = {
+      sessionId: "session_incremental",
+      folderPath: testFolder,
+      totalFiles: 10,
+      currentIndex: 3,
+      decisions: { a: "keep", b: "delete", c: "keep" },
+      undoStack: [action("u1", "a", "keep", 1), action("u2", "b", "delete", 2), action("u3", "c", "keep", 3)],
+      savedAt: new Date().toISOString(),
+    }
+    repo.saveCheckpoint(base)
+    mockRowWrites.length = 0
+
+    const next: SessionCheckpoint = {
+      ...base,
+      currentIndex: 3,
+      // b undone, c flipped by a bulk change, d decided
+      decisions: { a: "keep", c: "delete", d: "delete" },
+      undoStack: [
+        action("u1", "a", "keep", 1),
+        { ...action("u3", "c", "delete", 3), previousState: { reviewState: "pending" } },
+        action("u4", "d", "delete", 4),
+      ],
+    }
+    repo.saveCheckpoint(next)
+
+    expect(mockRowWrites.sort()).toEqual(
+      ["decision-delete:b", "decision:c", "decision:d", "undo-delete:u2", "undo:u3", "undo:u4"].sort()
+    )
+    const loaded = repo.getCheckpoint(testFolder)
+    expect(loaded?.decisions).toEqual(next.decisions)
+    expect(loaded?.undoStack).toEqual(next.undoStack)
+  })
+
+  it("falls back to a full rewrite when session rows were deleted elsewhere", () => {
+    const cp: SessionCheckpoint = {
+      sessionId: "session_external_delete",
+      folderPath: testFolder,
+      totalFiles: 2,
+      currentIndex: 2,
+      decisions: { a: "keep", b: "delete" },
+      undoStack: [action("u1", "a", "keep", 1), action("u2", "b", "delete", 2)],
+      savedAt: new Date().toISOString(),
+    }
+    repo.saveCheckpoint(cp)
+
+    // e.g. orphan cleanup after files were trashed
+    mockDecisions.length = 0
+    mockUndoActions.length = 0
+    repo.saveCheckpoint(cp)
+
+    const loaded = repo.getCheckpoint(testFolder)
+    expect(loaded?.decisions).toEqual(cp.decisions)
+    expect(loaded?.undoStack).toEqual(cp.undoStack)
   })
 
   it("persists and retrieves a session checkpoint with full multi-source undoStack", () => {

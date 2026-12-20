@@ -32,7 +32,8 @@ import { toast } from "sonner"
 import { DEFAULT_EXCLUDE_PATTERNS } from "../../../shared/constants"
 
 export const ScanConfig: React.FC = () => {
-  const { settings, saveSettings } = useSettingsStore()
+  const settings = useSettingsStore((s) => s.settings)
+  const saveSettings = useSettingsStore((s) => s.saveSettings)
 
   const deviceCores = useMemo(
     () => (typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 8 : 8),

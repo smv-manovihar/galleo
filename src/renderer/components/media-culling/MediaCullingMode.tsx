@@ -6,6 +6,7 @@ import { MediaCullingProgress } from "./MediaCullingProgress"
 import { MediaCullingCard } from "./MediaCullingCard"
 import { MediaCullingControls } from "./MediaCullingControls"
 import { MediaPreview } from "../media/MediaPreview"
+import type { VideoPlayerRef } from "../media/VideoPlayer"
 import { MediaInfoDialog } from "../media/MediaInfoDialog"
 import {
   MediaContextMenu,
@@ -29,12 +30,17 @@ export const MediaCullingMode: React.FC<MediaCullingModeProps> = ({
   onlyShowFlagged,
   onOnlyShowFlaggedChange,
 }) => {
-  const { submitDecision, undo, undoStack, bulkChangeDecisions } = useSessionStore()
+  const submitDecision = useSessionStore((s) => s.submitDecision)
+  const undo = useSessionStore((s) => s.undo)
+  const undoStack = useSessionStore((s) => s.undoStack)
+  const bulkChangeDecisions = useSessionStore((s) => s.bulkChangeDecisions)
 
   const [swipeClass, setSwipeClass] = useState<
     "slide-left" | "slide-right" | ""
   >("")
   const [showPreview, setShowPreview] = useState(false)
+  // Playback handed from the card's inline player to the preview player
+  const [previewHandoff, setPreviewHandoff] = useState({ startTime: 0, autoPlay: false })
   const [infoItem, setInfoItem] = useState<MediaItem | null>(null)
   const [activeContextMenu, setActiveContextMenu] =
     useState<MediaContextMenuState | null>(null)
@@ -44,7 +50,7 @@ export const MediaCullingMode: React.FC<MediaCullingModeProps> = ({
     direction: "left" | "right"
   } | null>(null)
   const [isVideoPlaying, setIsVideoPlaying] = useState(false)
-  const videoPlayerRef = useRef<HTMLVideoElement | null>(null)
+  const videoPlayerRef = useRef<VideoPlayerRef | null>(null)
 
   const handleContextMenu = useCallback(
     (item: MediaItem, e: React.MouseEvent) => {
@@ -146,6 +152,32 @@ export const MediaCullingMode: React.FC<MediaCullingModeProps> = ({
       setSwipeClass("")
       if (isLastItem) onComplete()
     }, 300)
+  }
+
+  /**
+   * Opens the full preview; the card's inline player is paused so only the preview player runs,
+   * and the preview continues from the same position (playing if the card was playing).
+   */
+  const openPreview = () => {
+    const player = videoPlayerRef.current
+    setPreviewHandoff({
+      startTime: player?.getCurrentTime?.() ?? 0,
+      autoPlay: isVideoPlaying,
+    })
+    player?.pause?.()
+    setShowPreview(true)
+  }
+
+  /** Continues the card's inline player from wherever the preview left off. */
+  const handlePreviewHandback = (handback: {
+    mediaId: string
+    time: number
+    playing: boolean
+  }) => {
+    if (handback.mediaId !== currentItem?.id) return
+    const player = videoPlayerRef.current
+    player?.seekTo?.(handback.time)
+    if (handback.playing) player?.play?.()
   }
 
   const handleAction = (state: "keep" | "delete") => {
@@ -259,7 +291,7 @@ export const MediaCullingMode: React.FC<MediaCullingModeProps> = ({
     // Preview: ↑ / W
     if (e.key === "ArrowUp" || key === "w") {
       e.preventDefault()
-      setShowPreview(true)
+      openPreview()
       return
     }
 
@@ -347,8 +379,8 @@ export const MediaCullingMode: React.FC<MediaCullingModeProps> = ({
                 }
                 isVideoPlaying={isVideoPlaying}
                 videoPlayerRef={videoPlayerRef}
-                onDoubleClick={() => setShowPreview(true)}
-                onFullscreen={() => setShowPreview(true)}
+                onDoubleClick={openPreview}
+                onFullscreen={openPreview}
                 onPlayStateChange={setIsVideoPlaying}
                 onSwipeComplete={(action) => commitAction(item, action)}
                 onContextMenu={handleContextMenu}
@@ -372,12 +404,15 @@ export const MediaCullingMode: React.FC<MediaCullingModeProps> = ({
         item={showPreview ? currentItem : null}
         onClose={() => setShowPreview(false)}
         items={unreviewedItems}
+        startTime={previewHandoff.startTime}
+        autoPlay={previewHandoff.autoPlay}
+        onVideoHandback={handlePreviewHandback}
       />
 
       <MediaContextMenu
         contextMenu={activeContextMenu}
         onClose={handleCloseContextMenu}
-        onPreviewOpen={() => setShowPreview(true)}
+        onPreviewOpen={openPreview}
         onInfoOpen={setInfoItem}
         onReviewAction={(id, state) => {
           const target = items.find((i) => i.id === id)

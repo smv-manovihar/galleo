@@ -20,7 +20,7 @@ const BrowseBatchBarComponent: React.FC<BrowseBatchBarProps> = ({
   if (selectedCount <= 0) return null
 
   return (
-    <div className="flex shrink-0 flex-col justify-between gap-3 rounded-xl border border-primary/30 bg-card/95 px-4 py-2 font-sans text-xs shadow-2xl backdrop-blur-md ring-1 ring-primary/20 sm:flex-row sm:items-center">
+    <div className="flex shrink-0 flex-col justify-between gap-3 rounded-xl border border-primary/30 bg-card/95 px-4 py-2 font-sans text-xs shadow-2xl ring-1 ring-primary/20 sm:flex-row sm:items-center">
       <div className="flex flex-wrap items-center gap-3 font-medium text-foreground">
         <span>
           Selected: <strong>{selectedCount}</strong> items

@@ -4,10 +4,11 @@ import fs from "fs/promises"
 import {
   purgeMediaThumbnailFiles,
   purgeOrphanedCacheFiles,
+  resolveThumbnailPath,
 } from "../image-processor"
 
 vi.mock("sharp", () => ({
-  default: Object.assign(vi.fn(), { cache: vi.fn() }),
+  default: Object.assign(vi.fn(), { cache: vi.fn(), concurrency: vi.fn() }),
 }))
 
 vi.mock("fs/promises", () => ({
@@ -121,6 +122,23 @@ describe("Orphan Thumbnail & Frame Cache Cleanup", () => {
       expect(fs.unlink).toHaveBeenCalledWith(path.join("/mock/cache/thumbnails", "orphaned-legacy_v1.webp"))
       expect(fs.unlink).toHaveBeenCalledWith(path.join("/mock/cache/thumbnails/video_frames", "orphaned-video_frame_0.jpg"))
       expect(fs.unlink).toHaveBeenCalledWith(path.join("/mock/cache/thumbnails/video_frames", "orphaned-video_frame_1.jpg"))
+    })
+  })
+
+  describe("resolveThumbnailPath", () => {
+    it("re-anchors a stored path from an old data directory to the current cache dir", () => {
+      const resolved = resolveThumbnailPath(
+        "D:\\Coding\\Galleo\\.data\\thumbnails\\abc123_v2.webp"
+      )
+      expect(resolved).toBe(path.join("/mock/cache/thumbnails", "abc123_v2.webp"))
+    })
+
+    it("handles forward-slash paths and empty values", () => {
+      expect(resolveThumbnailPath("/old/place/thumbnails/x.webp")).toBe(
+        path.join("/mock/cache/thumbnails", "x.webp")
+      )
+      expect(resolveThumbnailPath(null)).toBeUndefined()
+      expect(resolveThumbnailPath("")).toBeUndefined()
     })
   })
 })

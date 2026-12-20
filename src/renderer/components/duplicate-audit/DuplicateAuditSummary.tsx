@@ -26,7 +26,8 @@ export const DuplicateAuditSummary: React.FC<DuplicateAuditSummaryProps> = ({
   similarMediaItems,
   onBackToQueue,
 }) => {
-  const { decisions, startTrashingInBackground } = useSessionStore()
+  const decisions = useSessionStore((s) => s.decisions)
+  const startTrashingInBackground = useSessionStore((s) => s.startTrashingInBackground)
   const items = useMediaStore((s) => s.items)
   const setCurrentView = useUIStore((s) => s.setCurrentView)
 

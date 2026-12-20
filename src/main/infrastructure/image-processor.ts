@@ -13,8 +13,28 @@ import {
   VIDEO_THUMB_SUFFIX,
 } from "../../shared/constants"
 
-// Bound Sharp native Libvips C++ memory pool to prevent excessive RAM accumulation while preserving file handle & buffer caching
-sharp.cache({ memory: 64, items: 100, files: 10 })
+// Every file is decoded once per scan, so libvips' operation cache only costs RAM.
+// Its open file handles also lock files on Windows, which blocks trashing and moving them.
+sharp.cache(false)
+// File-level parallelism comes from the scanner pool; keep per-image libvips threads low to bound peak memory.
+sharp.concurrency(2)
+
+let thumbnailCacheDir: string | null = null
+
+/**
+ * Thumbnails are always generated into the thumbnail cache directory, but rows store absolute
+ * paths. Re-anchor a stored path to the current cache directory by filename so a moved data
+ * directory (project move, GALLEO_USER_DATA, profile migration) doesn't orphan every thumbnail.
+ */
+export function resolveThumbnailPath(
+  storedPath: string | null | undefined
+): string | undefined {
+  if (!storedPath) return undefined
+  const filename = storedPath.split(/[\\/]/).pop()
+  if (!filename) return undefined
+  thumbnailCacheDir ??= getThumbnailCacheDir()
+  return path.join(thumbnailCacheDir, filename)
+}
 
 export interface ImageAnalysisResult {
   blurScore: number // 0 - 100
@@ -345,7 +365,7 @@ async function computeBlurScore(image: Sharp): Promise<number> {
     const size = 256
     const convolved = await image
       .clone()
-      .resize(size, size, { fit: "cover", fastShrinkOnLoad: true })
+      .resize(size, size, { fit: "cover" })
       .greyscale()
       // Convolve with standard Laplacian kernel
       .convolve({
@@ -419,13 +439,15 @@ async function computeBlurScore(image: Sharp): Promise<number> {
 
 /**
  * Generates a 16x16 (256-bit) perceptual hash using blockhash-core.
+ * Decodes straight from the file with shrink-on-load: stored hashes must stay bit-identical
+ * across versions, and deriving them from an intermediate downscale shifts them by up to ~24 bits.
  */
-async function computePerceptualHash(image: Sharp): Promise<string> {
+async function computePerceptualHash(imagePath: string): Promise<string> {
   try {
     // blockhash-core expects raw RGBA data (4 channels)
     const size = 16
-    const { data, info } = await image
-      .clone()
+    const { data, info } = await sharp(imagePath, { failOn: "none", sequentialRead: true })
+      .rotate()
       .resize(size, size, { fit: "fill", fastShrinkOnLoad: true })
       .ensureAlpha()
       .raw()
@@ -446,22 +468,41 @@ async function computePerceptualHash(image: Sharp): Promise<string> {
   }
 }
 
+// Shortest edge of the in-memory analysis source: exactly what the 256px blur crop needs,
+// which lets JPEG shrink-on-load decode at 1/8 scale just like the per-metric pipelines did.
+const ANALYSIS_SOURCE_SIZE = 256
+
 /**
  * Performs fast complete analysis pipeline on a photo item in memory (zero disk writes).
- * Uses hardware fastShrinkOnLoad and single-pass metrics in RAM.
+ * Blur and brightness share one small decoded buffer; the perceptual hash decodes afterwards,
+ * so at most one full-resolution decode per photo is in memory at a time.
  */
 export async function analyzeImage(
   imagePath: string
 ): Promise<Result<ImageAnalysisResult>> {
   try {
-    const img = sharp(imagePath, { failOn: "none", limitInputPixels: false })
+    const { data, info } = await sharp(imagePath, {
+      failOn: "none",
+      sequentialRead: true,
+    })
       .rotate()
+      .resize(ANALYSIS_SOURCE_SIZE, ANALYSIS_SOURCE_SIZE, {
+        fit: "outside",
+        withoutEnlargement: true,
+      })
+      .toColourspace("srgb")
+      .raw()
+      .toBuffer({ resolveWithObject: true })
 
-    const [brightnessMetrics, blurScore, hash] = await Promise.all([
+    const img = sharp(data, {
+      raw: { width: info.width, height: info.height, channels: info.channels },
+    })
+
+    const [brightnessMetrics, blurScore] = await Promise.all([
       computeBrightnessMetrics(img),
       computeBlurScore(img),
-      computePerceptualHash(img),
     ])
+    const hash = await computePerceptualHash(imagePath)
 
     return ok({
       blurScore,

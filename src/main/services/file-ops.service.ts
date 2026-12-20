@@ -8,7 +8,7 @@ import {
   fileExists,
   moveFile,
   copyFile,
-  moveToTrash,
+  moveManyToTrash,
   checkAvailableDiskSpace,
 } from "../infrastructure/file-system"
 import { type Result, ok, fail } from "../../shared/types/results"
@@ -16,6 +16,7 @@ import {
   type OrganizePreviewItem,
   type OrganizeProgressPayload,
   type TrashProgressPayload,
+  type TrashResultPayload,
   type TrashStatusPayload,
   IPC_CHANNELS,
 } from "../../shared/types/ipc"
@@ -80,11 +81,12 @@ export class FileOpsService {
 
   /**
    * Trashes a list of media paths safely (moves them to the OS Recycle Bin).
+   * Partial failures are not errors: the result lists which paths were trashed and why the rest failed.
    */
   public async trashFiles(
     paths: string[],
     window?: BrowserWindow
-  ): Promise<Result<void>> {
+  ): Promise<Result<TrashResultPayload>> {
     this.isTrashing = true
     this.currentTrashProgress = {
       processedCount: 0,
@@ -92,37 +94,16 @@ export class FileOpsService {
     }
 
     try {
-      const failures: string[] = []
-      const successfulPaths: string[] = []
       const totalCount = paths.length
-
-      let lastProgressTime = 0
-      for (let i = 0; i < totalCount; i++) {
-        const p = paths[i]
-        const res = await moveToTrash(p)
-        if (res.ok) {
-          successfulPaths.push(p)
-        } else {
-          failures.push(p)
+      const { successfulPaths, failures } = await moveManyToTrash(
+        paths,
+        (processedCount, lastPath) => {
+          this.currentTrashProgress = { processedCount, totalCount, currentPath: lastPath }
+          if (window && !window.isDestroyed()) {
+            window.webContents.send(IPC_CHANNELS.MEDIA_TRASH_PROGRESS, this.currentTrashProgress)
+          }
         }
-
-        this.currentTrashProgress = {
-          processedCount: i + 1,
-          totalCount,
-          currentPath: p,
-        }
-
-        const now = Date.now()
-        const isLast = i === totalCount - 1
-        if (window && !window.isDestroyed() && (isLast || now - lastProgressTime >= 100)) {
-          lastProgressTime = now
-          window.webContents.send(IPC_CHANNELS.MEDIA_TRASH_PROGRESS, {
-            processedCount: i + 1,
-            totalCount,
-            currentPath: p,
-          })
-        }
-      }
+      )
 
       // Sync metadata: remove successfully deleted files from local database
       if (successfulPaths.length > 0) {
@@ -132,19 +113,11 @@ export class FileOpsService {
       if (window && !window.isDestroyed()) {
         window.webContents.send(IPC_CHANNELS.MEDIA_TRASH_COMPLETE, {
           successCount: successfulPaths.length,
-          failedPaths: failures.length > 0 ? failures : null,
+          failedPaths: failures.length > 0 ? failures.map((f) => f.path) : null,
         })
       }
 
-      if (failures.length > 0) {
-        return fail({
-          code: "UNKNOWN",
-          message: `Failed to move ${failures.length} of ${paths.length} files to trash: ${failures.slice(0, 3).join(", ")}${failures.length > 3 ? "..." : ""}`,
-          data: { successfulPaths },
-        })
-      }
-
-      return ok(undefined)
+      return ok({ successfulPaths, failures })
     } catch (e: unknown) {
       const err = e as Error
       return fail({
@@ -242,11 +215,13 @@ export class FileOpsService {
             if (preserveOriginals) {
               const res = await copyFile(item.sourcePath, item.targetPath)
               success = res.ok
-              if (res.ok === false) errorMsg = res.error.code
+              if (res.ok === false) errorMsg =
+                  res.error.code === "UNKNOWN" ? res.error.message : res.error.code
             } else {
               const res = await moveFile(item.sourcePath, item.targetPath)
               success = res.ok
-              if (res.ok === false) errorMsg = res.error.code
+              if (res.ok === false) errorMsg =
+                  res.error.code === "UNKNOWN" ? res.error.message : res.error.code
             }
 
             // 3. Accumulate SQLite cache updates

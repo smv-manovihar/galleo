@@ -1,4 +1,4 @@
-import React, { useEffect } from "react"
+import React, { Activity, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Loader2, AlertCircle } from "lucide-react"
 import { useUIStore } from "../../stores/ui-store"
 import { useSettingsStore } from "../../stores/settings-store"
@@ -16,7 +16,6 @@ import { FolderNotScanned } from "../media/FolderNotScanned"
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar"
 import { Toaster } from "@/components/ui/sonner"
 
-// Lazy load actual pages
 import { DashboardPage } from "../../pages/DashboardPage"
 import { BrowseMediaPage } from "../../pages/BrowseMediaPage"
 import { MediaCullingPage } from "../../pages/MediaCullingPage"
@@ -24,8 +23,21 @@ import { DuplicateAuditPage } from "../../pages/DuplicateAuditPage"
 import { OrganizeFilesPage } from "../../pages/OrganizeFilesPage"
 import { SettingsPage } from "../../pages/SettingsPage"
 
+// Pages that are expensive to rebuild stay mounted (hidden) after their first visit, like editor
+// tabs: switching back shows them instantly instead of rebuilding the grid or the review deck
+const KEPT_ALIVE_VIEWS = ["browse", "review", "duplicates"] as const
+type KeptAliveView = (typeof KEPT_ALIVE_VIEWS)[number]
+
+// Matches the .page-enter animation in index.css, with a little slack
+const PAGE_ENTER_MS = 200
+
+function isKeptAliveView(view: string): view is KeptAliveView {
+  return (KEPT_ALIVE_VIEWS as readonly string[]).includes(view)
+}
+
 export const AppShell: React.FC = () => {
   const currentView = useUIStore((s) => s.currentView)
+  const [visitedViews, setVisitedViews] = useState<ReadonlySet<KeptAliveView>>(() => new Set())
   const { setTheme } = useTheme()
   const folderRoots = useSettingsStore((s) => s.settings.folders.roots)
   const theme = useSettingsStore((s) => s.settings.ui.theme)
@@ -39,6 +51,9 @@ export const AppShell: React.FC = () => {
   const activeRootPath = useMediaStore((s) => s.activeRootPath)
   const checkActiveScanStatus = useScanStore((s) => s.checkActiveScanStatus)
   const checkLibraryCompatibility = useScanStore((s) => s.checkLibraryCompatibility)
+  // Last root set we auto-loaded for; an empty result must not re-trigger the fetch in a loop
+  const autoLoadKeyRef = useRef<string | null>(null)
+  const mainRef = useRef<HTMLElement>(null)
 
   const isScanned = React.useMemo(() => {
     if (folderRoots.length === 0) return true
@@ -50,6 +65,21 @@ export const AppShell: React.FC = () => {
     )
     return root ? !!root.scanned : false
   }, [activeRootPath, folderRoots])
+
+  // The entering page slides up from just below; while it does, its offset would overflow the
+  // content area and flash a scrollbar, so overflow is hidden for the length of the slide
+  useLayoutEffect(() => {
+    const main = mainRef.current
+    if (!main) return
+    main.dataset.pageEntering = "true"
+    const timer = window.setTimeout(() => {
+      delete main.dataset.pageEntering
+    }, PAGE_ENTER_MS)
+    return () => {
+      window.clearTimeout(timer)
+      delete main.dataset.pageEntering
+    }
+  }, [currentView])
 
   useEffect(() => {
     // Initial settings load, active scan check, and library compatibility check on mount
@@ -78,13 +108,17 @@ export const AppShell: React.FC = () => {
   }, [fontSize])
 
   useEffect(() => {
-    // Auto-load items on startup or when root folders exist but store has no items
+    // Auto-load items on startup or when root folders exist but store has no items.
+    // Only once per root set: an unscanned library legitimately returns 0 items.
+    const autoLoadKey = `${folderRoots.length}|${activeRootPath || "all"}`
     if (
       isInitialized &&
       folderRoots.length > 0 &&
       !hasItems &&
-      !isLoading
+      !isLoading &&
+      autoLoadKeyRef.current !== autoLoadKey
     ) {
+      autoLoadKeyRef.current = autoLoadKey
       fetchMediaItems(activeRootPath || "all")
     }
   }, [
@@ -97,6 +131,22 @@ export const AppShell: React.FC = () => {
   ])
 
   const isElectron = typeof window !== "undefined" && window.api !== undefined
+
+  if (isKeptAliveView(currentView) && !visitedViews.has(currentView)) {
+    setVisitedViews(new Set(visitedViews).add(currentView))
+  }
+  const showsKeptAlivePages = folderRoots.length > 0
+
+  const renderKeptAlivePage = (view: KeptAliveView) => {
+    switch (view) {
+      case "browse":
+        return <BrowseMediaPage />
+      case "review":
+        return <MediaCullingPage key={activeRootPath || "none"} />
+      case "duplicates":
+        return <DuplicateAuditPage key={activeRootPath || "none"} />
+    }
+  }
 
   const renderContent = () => {
     // Allow Settings page to be accessed even if no root folders are configured
@@ -112,12 +162,6 @@ export const AppShell: React.FC = () => {
     switch (currentView) {
       case "dashboard":
         return <DashboardPage />
-      case "browse":
-        return <BrowseMediaPage />
-      case "review":
-        return <MediaCullingPage key={activeRootPath || "none"} />
-      case "duplicates":
-        return <DuplicateAuditPage key={activeRootPath || "none"} />
       case "organize":
         return <OrganizeFilesPage />
       default:
@@ -180,8 +224,18 @@ export const AppShell: React.FC = () => {
             {!isScanned && currentView !== "settings" && folderRoots.length > 0 && (
               <FolderNotScanned activeRootPath={activeRootPath || "all"} />
             )}
-            <main className="page-transition-main relative flex-1 overflow-x-hidden overflow-y-auto bg-background/50 contain-strict">
-              {renderContent()}
+            <main ref={mainRef} className="page-transition-main relative flex-1 overflow-x-hidden overflow-y-auto bg-background/50 contain-strict">
+              {showsKeptAlivePages &&
+                KEPT_ALIVE_VIEWS.filter((view) => visitedViews.has(view)).map((view) => (
+                  <Activity key={view} mode={currentView === view ? "visible" : "hidden"}>
+                    <div className="page-enter h-full">{renderKeptAlivePage(view)}</div>
+                  </Activity>
+                ))}
+              {!(showsKeptAlivePages && isKeptAliveView(currentView)) && (
+                <div key={currentView} className="page-enter h-full">
+                  {renderContent()}
+                </div>
+              )}
             </main>
             <StatusBar />
           </SidebarInset>

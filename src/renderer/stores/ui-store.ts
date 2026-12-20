@@ -4,7 +4,7 @@ import type {
   UpdateCheckResult,
   DownloadedInstallerInfo,
 } from "../../shared/types/ipc"
-import { withViewTransition, type NavigationDirection } from "../lib/view-transition"
+import type { NavigationDirection } from "../lib/view-transition"
 
 export const VIEW_ORDER: Record<ViewMode, number> = {
   dashboard: 0,
@@ -113,9 +113,11 @@ export const useUIStore = create<UIState>((set, get) => ({
     const direction: NavigationDirection =
       forcedDirection ?? (nextIndex >= prevIndex ? "forward" : "back")
 
-    withViewTransition(() => {
-      set({ currentView })
-    }, direction)
+    // A compositor-only CSS enter animation (.page-enter) reads this; no view-transition snapshot
+    if (typeof document !== "undefined") {
+      document.documentElement.dataset.navDirection = direction
+    }
+    set({ currentView })
   },
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
   setKeyboardShortcutsOpen: (keyboardShortcutsOpen) =>

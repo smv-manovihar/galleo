@@ -26,6 +26,10 @@ export interface MediaPreviewProps {
   items?: MediaItem[]
   onItemChange?: (item: MediaItem) => void
   autoPlay?: boolean
+  /** Video position (seconds) to continue from; applies only to the item the preview opened on */
+  startTime?: number
+  /** Called on close with the video's position and play state, so the opener can continue from it */
+  onVideoHandback?: (handback: { mediaId: string; time: number; playing: boolean }) => void
 }
 
 export const MediaPreview: React.FC<MediaPreviewProps> = React.memo(({
@@ -34,6 +38,8 @@ export const MediaPreview: React.FC<MediaPreviewProps> = React.memo(({
   items,
   onItemChange,
   autoPlay = false,
+  startTime,
+  onVideoHandback,
 }) => {
   // 1. State
   const showMetaPanel = useUIStore((s) => s.previewMetaPanelOpen)
@@ -169,9 +175,9 @@ const MAX_SCALE = 6
   }, [setScaleValue])
 
   const handleSetScale = useCallback(
-    (newScale: number) => {
+    (newScale: number, animated = true) => {
       const clamped = Math.max(MIN_SCALE, Math.min(newScale, MAX_SCALE))
-      setScaleValue(clamped, true)
+      setScaleValue(clamped, animated)
     },
     [setScaleValue]
   )
@@ -200,7 +206,8 @@ const MAX_SCALE = 6
     setShowControls(true)
     if (controlsTimeoutRef.current) clearTimeout(controlsTimeoutRef.current)
 
-    if (isFullscreen) {
+    // A fullscreen video player hides its own controls; only the preview's own fullscreen hides these
+    if (isFullscreen && document.fullscreenElement === previewRef.current) {
       controlsTimeoutRef.current = setTimeout(() => {
         setShowControls(false)
       }, 2000)
@@ -256,11 +263,15 @@ const MAX_SCALE = 6
   const hasPrevious = currentIndex > 0
   const hasNext = items && currentIndex >= 0 ? currentIndex < items.length - 1 : false
 
-  // Preload and off-thread decode adjacent images (1 behind, 2 ahead) for instant 0ms transitions
+  // Preload and off-thread decode adjacent images (1 behind, 2 ahead) for instant 0ms transitions.
+  // Neighbours are full-resolution decodes, so start them once the browser is idle rather than
+  // competing with the dialog's open/slide animation and the current item's first paint.
   useEffect(() => {
-    if (items && currentIndex >= 0) {
-      preloadAdjacentMedia(items, currentIndex)
-    }
+    if (!items || currentIndex < 0) return
+    const handle = requestIdleCallback(() => preloadAdjacentMedia(items, currentIndex), {
+      timeout: 500,
+    })
+    return () => cancelIdleCallback(handle)
   }, [items, currentIndex])
 
   const handlePrevious = useCallback(() => {
@@ -299,11 +310,24 @@ const MAX_SCALE = 6
     }
   }, [isVideo])
 
+  const handleClose = useCallback(() => {
+    if (isVideo && item && onVideoHandback) {
+      const player = videoPlayerRef.current
+      onVideoHandback({
+        mediaId: item.id,
+        time: player?.getCurrentTime?.() ?? 0,
+        playing: activeAutoPlay,
+      })
+      player?.pause?.()
+    }
+    onClose()
+  }, [isVideo, item, onVideoHandback, activeAutoPlay, onClose])
+
   // 7. Stable Keyboard Shortcut Listener via Ref (updated synchronously during render)
   const navActionsRef = useRef({
     item,
     items,
-    onClose,
+    onClose: handleClose,
     hasPrevious,
     hasNext,
     handlePrevious,
@@ -318,7 +342,7 @@ const MAX_SCALE = 6
   navActionsRef.current = {
     item,
     items,
-    onClose,
+    onClose: handleClose,
     hasPrevious,
     hasNext,
     handlePrevious,
@@ -344,17 +368,16 @@ const MAX_SCALE = 6
         return
       }
 
-      if (document.activeElement?.closest(".group\\/video")) {
-        return
-      }
-
       const key = e.key.toLowerCase()
       const actions = navActionsRef.current
 
       if (!actions.item) return
 
-      // Close preview: Q, Z, or Escape
-      if (e.key === "Escape" || key === "q" || key === "z") {
+      // A focused video player owns the arrow keys (seek / volume); everything else still works here
+      const isVideoPlayerFocused = Boolean(document.activeElement?.closest(".group\\/video"))
+
+      // Close preview: Q, Z, or Escape (Escape is left to the browser while something is fullscreen)
+      if ((e.key === "Escape" && !document.fullscreenElement) || key === "q" || key === "z") {
         e.preventDefault()
         actions.onClose()
         return
@@ -383,23 +406,20 @@ const MAX_SCALE = 6
         return
       }
 
-      // Rotation shortcuts: Ctrl/Cmd + Left/Right (delegated to VideoPlayer for videos)
-      if (!isVideoItem && (e.ctrlKey || e.metaKey) && e.key === "ArrowLeft") {
+      // Rotation shortcuts: R = right 90°, Shift + R = left 90° (delegated to VideoPlayer for videos)
+      if (!isVideoItem && key === "r" && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault()
-        actions.handleRotateLeft()
-        return
-      }
-      if (!isVideoItem && (e.ctrlKey || e.metaKey) && e.key === "ArrowRight") {
-        e.preventDefault()
-        actions.handleRotateRight()
+        if (e.shiftKey) actions.handleRotateLeft()
+        else actions.handleRotateRight()
         return
       }
 
       // Navigation: Left / Right arrows (for images) or A / D
       if (actions.items) {
         const isVideoItem = actions.item.mediaType === "video"
-        const isPrev = key === "a" || (!isVideoItem && e.key === "ArrowLeft")
-        const isNext = key === "d" || (!isVideoItem && e.key === "ArrowRight")
+        const arrowsNavigate = !isVideoItem || !isVideoPlayerFocused
+        const isPrev = key === "a" || (arrowsNavigate && e.key === "ArrowLeft")
+        const isNext = key === "d" || (arrowsNavigate && e.key === "ArrowRight")
 
         if (isPrev) {
           if (actions.hasPrevious) {
@@ -545,14 +565,14 @@ const MAX_SCALE = 6
   return (
     <Dialog
       open={propItem !== null}
-      onOpenChange={(open: boolean) => !open && onClose()}
+      onOpenChange={(open: boolean) => !open && handleClose()}
     >
       <DialogContent
         width="full"
         height="full"
         showCloseButton={false}
         onOpenAutoFocus={(e) => e.preventDefault()}
-        className="flex h-[90vh] w-[94vw] max-w-7xl flex-col gap-0 overflow-hidden border-border bg-card/95 p-0 font-sans text-foreground backdrop-blur-md"
+        className="flex h-[90vh] w-[94vw] max-w-7xl flex-col gap-0 overflow-hidden border-border bg-card p-0 font-sans text-foreground"
       >
         <div className="relative flex h-full w-full flex-col overflow-hidden bg-card text-foreground">
           {/* Modal Header */}
@@ -567,7 +587,7 @@ const MAX_SCALE = 6
             toggleFullscreen={toggleFullscreen}
             toggleMetaPanel={toggleMetaPanel}
             toggleAnimations={toggleAnimations}
-            onClose={onClose}
+            onClose={handleClose}
           />
 
           {/* Modal Main Content Workspace */}
@@ -594,7 +614,6 @@ const MAX_SCALE = 6
               }}
               onPointerCancel={handlePointerUp}
               onLostPointerCapture={handlePointerUp}
-              onMouseMove={resetControlsTimeout}
             >
               <div
                 key={item.id}
@@ -624,6 +643,7 @@ const MAX_SCALE = 6
                       className="h-full w-full"
                       hideFullscreen={false}
                       autoPlay={activeAutoPlay}
+                      startTime={item.id === propItem?.id ? startTime : undefined}
                       onPlayStateChange={handlePlayStateChange}
                       onZoomIn={handleZoomIn}
                       onZoomOut={handleZoomOut}

@@ -1,6 +1,6 @@
 import { shell } from "electron"
 import fs from "fs/promises"
-import { existsSync, statSync } from "fs"
+import { constants as fsConstants, existsSync, statSync } from "fs"
 import path from "path"
 import trash from "trash"
 import { type Result, fail, ok } from "../../shared/types/results"
@@ -10,6 +10,14 @@ import { type Result, fail, ok } from "../../shared/types/results"
  */
 export function normalizePath(p: string): string {
   return path.normalize(p)
+}
+
+function isSamePath(a: string, b: string): boolean {
+  const resolvedA = path.resolve(a)
+  const resolvedB = path.resolve(b)
+  return process.platform === "linux"
+    ? resolvedA === resolvedB
+    : resolvedA.toLowerCase() === resolvedB.toLowerCase()
 }
 
 /**
@@ -76,35 +84,65 @@ export async function checkAvailableDiskSpace(
   }
 }
 
+const TRASH_CHUNK_SIZE = 50
+
+export interface TrashBatchResult {
+  successfulPaths: string[]
+  failures: { path: string; reason: string }[]
+}
+
+function describeTrashError(e: unknown): string {
+  const err = e as { code?: string; message?: string }
+  if (err.code === "EBUSY") return "File is in use by another program"
+  if (err.code === "EACCES" || err.code === "EPERM") return "Permission denied"
+  return err.message || "Moving to trash failed"
+}
+
 /**
- * Safe wrapper to move a file to the OS Recycle Bin/Trash using Electron native API (or trash fallback).
+ * Moves files to the OS Recycle Bin/Trash in chunks.
+ * Each chunk goes through one native `trash` call (one helper process per chunk),
+ * then every path still on disk is retried individually with Electron's shell.trashItem.
+ * Success is decided by the file actually leaving disk, so a path that is already gone counts as trashed.
  */
-export async function moveToTrash(filePath: string): Promise<Result<void>> {
-  try {
-    const normalized = normalizePath(filePath)
-    if (!existsSync(normalized)) {
-      return fail({ code: "FILE_NOT_FOUND", path: normalized })
+export async function moveManyToTrash(
+  filePaths: string[],
+  onChunkDone?: (processedCount: number, lastPath: string) => void
+): Promise<TrashBatchResult> {
+  const successfulPaths: string[] = []
+  const failures: TrashBatchResult["failures"] = []
+
+  for (let i = 0; i < filePaths.length; i += TRASH_CHUNK_SIZE) {
+    const chunk = filePaths.slice(i, i + TRASH_CHUNK_SIZE)
+    const remaining = chunk.filter((p) => existsSync(normalizePath(p)))
+
+    if (remaining.length > 0) {
+      try {
+        await trash(remaining.map(normalizePath), { glob: false })
+      } catch (e: unknown) {
+        console.warn("[trash] batch trash failed, retrying per file:", describeTrashError(e))
+      }
     }
 
-    if (shell && typeof shell.trashItem === "function") {
-      await shell.trashItem(normalized)
-    } else {
-      await trash([normalized])
+    for (const p of chunk) {
+      const normalized = normalizePath(p)
+      if (!existsSync(normalized)) {
+        successfulPaths.push(p)
+        continue
+      }
+      try {
+        await shell.trashItem(normalized)
+        successfulPaths.push(p)
+      } catch (e: unknown) {
+        const reason = describeTrashError(e)
+        console.error("[trash] failed to trash", normalized, reason)
+        failures.push({ path: p, reason })
+      }
     }
-    return ok(undefined)
-  } catch (e: unknown) {
-    const err = e as { code?: string; message?: string }
-    if (err.code === "EACCES" || err.code === "EPERM") {
-      return fail({ code: "PERMISSION_DENIED", path: filePath })
-    }
-    if (err.code === "EBUSY") {
-      return fail({ code: "FILE_BUSY", path: filePath })
-    }
-    return fail({
-      code: "UNKNOWN",
-      message: err.message || "Moving to trash failed",
-    })
+
+    onChunkDone?.(Math.min(i + TRASH_CHUNK_SIZE, filePaths.length), chunk[chunk.length - 1])
   }
+
+  return { successfulPaths, failures }
 }
 
 /**
@@ -122,6 +160,15 @@ export async function moveFile(
       return fail({ code: "FILE_NOT_FOUND", path: src })
     }
 
+    if (isSamePath(src, dest)) {
+      return ok(undefined)
+    }
+
+    // fs.rename silently replaces an existing destination on Windows; never overwrite user files
+    if (existsSync(dest)) {
+      return fail({ code: "UNKNOWN", message: `Destination already exists: ${dest}` })
+    }
+
     const destDir = path.dirname(dest)
     await fs.mkdir(destDir, { recursive: true })
 
@@ -132,7 +179,7 @@ export async function moveFile(
     } catch (renameErr: unknown) {
       const err = renameErr as { code?: string }
       if (err.code === "EXDEV") {
-        await fs.copyFile(src, dest)
+        await fs.copyFile(src, dest, fsConstants.COPYFILE_EXCL)
         await fs.unlink(src)
       } else {
         throw renameErr
@@ -147,6 +194,9 @@ export async function moveFile(
     }
     if (err.code === "EBUSY") {
       return fail({ code: "FILE_BUSY", path: srcPath })
+    }
+    if (err.code === "EEXIST") {
+      return fail({ code: "UNKNOWN", message: `Destination already exists: ${destPath}` })
     }
     return fail({ code: "UNKNOWN", message: err.message || "File move failed" })
   }
@@ -170,7 +220,7 @@ export async function copyFile(
     const destDir = path.dirname(dest)
     await fs.mkdir(destDir, { recursive: true })
 
-    await fs.copyFile(src, dest)
+    await fs.copyFile(src, dest, fsConstants.COPYFILE_EXCL)
     return ok(undefined)
   } catch (e: unknown) {
     const err = e as { code?: string; message?: string }
@@ -179,6 +229,9 @@ export async function copyFile(
     }
     if (err.code === "EBUSY") {
       return fail({ code: "FILE_BUSY", path: srcPath })
+    }
+    if (err.code === "EEXIST") {
+      return fail({ code: "UNKNOWN", message: `Destination already exists: ${destPath}` })
     }
     return fail({ code: "UNKNOWN", message: err.message || "File copy failed" })
   }

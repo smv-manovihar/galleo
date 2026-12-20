@@ -29,6 +29,7 @@ import {
   Eye,
 } from "lucide-react"
 
+import { ShortcutHint } from "../../common/ShortcutHint"
 export interface CullingAnimationDemoProps {
   standalone?: boolean
 }
@@ -413,7 +414,7 @@ export const CullingAnimationDemo: React.FC<CullingAnimationDemoProps> = ({
           className="h-7 cursor-pointer gap-1.5 border-destructive/30 bg-destructive/5 text-xs font-semibold text-destructive hover:bg-destructive/15 hover:text-destructive dark:text-rose-400 dark:hover:text-rose-400"
         >
           <Trash2 className="size-3" />
-          Trash Bad (A / ←)
+          <ShortcutHint label="Trash Bad" keys={["A", "←"]} />
         </Button>
 
         <Button
@@ -423,7 +424,7 @@ export const CullingAnimationDemo: React.FC<CullingAnimationDemoProps> = ({
           className="h-7 cursor-pointer gap-1.5 border-green-500/30 bg-green-500/5 text-xs font-semibold text-green-600 hover:bg-green-500/15 hover:text-green-600 dark:text-green-400 dark:hover:text-green-400"
         >
           <Bookmark className="size-3 fill-current" />
-          Keep Good (D / →)
+          <ShortcutHint label="Keep Good" keys={["D", "→"]} />
         </Button>
       </div>
     </div>

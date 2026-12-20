@@ -36,6 +36,7 @@ import { DuplicateAuditCard } from "./DuplicateAuditCard"
 import { DuplicateAuditProgressSeeker } from "./DuplicateAuditProgressSeeker"
 import { compareMediaQuality } from "../../lib/media-quality"
 
+import { ShortcutHint } from "../common/ShortcutHint"
 interface DuplicateAuditSimilarMediaProps {
   groups?: MediaItem[][]
   items?: MediaItem[]
@@ -846,7 +847,7 @@ export const DuplicateAuditSimilarMedia = React.memo<
 
       {/* Floating Control Toolbar */}
       <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex justify-center px-4">
-        <div className="pointer-events-auto flex h-11 items-center gap-2 rounded-xl border border-border/80 bg-card/60 px-2.5 shadow-xl backdrop-blur-xl ring-1 ring-foreground/5">
+        <div className="pointer-events-auto flex h-11 items-center gap-2 rounded-xl border border-border/80 bg-card/95 px-2.5 shadow-xl ring-1 ring-foreground/5">
           {/* Left: Undo Controls */}
           <div className="flex items-center gap-1">
             <Tooltip>
@@ -861,7 +862,9 @@ export const DuplicateAuditSimilarMedia = React.memo<
                   <Undo2 className="size-4" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="top">Undo (↓ / S / Ctrl+Z / Backspace)</TooltipContent>
+              <TooltipContent side="top">
+                <ShortcutHint label="Undo" keys={["↓", "S", "Ctrl+Z", "Backspace"]} />
+              </TooltipContent>
             </Tooltip>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -875,7 +878,9 @@ export const DuplicateAuditSimilarMedia = React.memo<
                   <History className="size-4" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="top">History (H)</TooltipContent>
+              <TooltipContent side="top">
+                <ShortcutHint label="History" keys={["H"]} />
+              </TooltipContent>
             </Tooltip>
             <DuplicateAuditHistoryDialog
               isOpen={isHistoryOpen}
@@ -904,8 +909,12 @@ export const DuplicateAuditSimilarMedia = React.memo<
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">
-                <span className="sm:hidden">Delete All (Del / X)</span>
-                <span className="hidden sm:inline">Del / X</span>
+                <span className="sm:hidden">
+                  <ShortcutHint label="Delete All" keys={["Del", "X"]} />
+                </span>
+                <span className="hidden sm:inline">
+                  <ShortcutHint keys={["Del", "X"]} />
+                </span>
               </TooltipContent>
             </Tooltip>
 
@@ -922,8 +931,12 @@ export const DuplicateAuditSimilarMedia = React.memo<
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">
-                <span className="sm:hidden">Keep All (C)</span>
-                <span className="hidden sm:inline">C</span>
+                <span className="sm:hidden">
+                  <ShortcutHint label="Keep All" keys={["C"]} />
+                </span>
+                <span className="hidden sm:inline">
+                  <ShortcutHint keys={["C"]} />
+                </span>
               </TooltipContent>
             </Tooltip>
 
@@ -940,8 +953,12 @@ export const DuplicateAuditSimilarMedia = React.memo<
                 </Button>
               </TooltipTrigger>
               <TooltipContent side="top">
-                <span className="sm:hidden">Auto-Keep Best (Space / Enter)</span>
-                <span className="hidden sm:inline">Space / Enter</span>
+                <span className="sm:hidden">
+                  <ShortcutHint label="Auto-Keep Best" keys={["Space", "Enter"]} />
+                </span>
+                <span className="hidden sm:inline">
+                  <ShortcutHint keys={["Space", "Enter"]} />
+                </span>
               </TooltipContent>
             </Tooltip>
           </div>
@@ -963,7 +980,9 @@ export const DuplicateAuditSimilarMedia = React.memo<
                   <Rewind className="size-4" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="top">Jump to previous unreviewed (Shift+Tab / P)</TooltipContent>
+              <TooltipContent side="top">
+                <ShortcutHint label="Jump to previous unreviewed" keys={["Shift+Tab", "P"]} />
+              </TooltipContent>
             </Tooltip>
 
             <Tooltip>
@@ -978,7 +997,9 @@ export const DuplicateAuditSimilarMedia = React.memo<
                   <ChevronLeft className="size-4" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="top">Previous Group (← / A)</TooltipContent>
+              <TooltipContent side="top">
+                <ShortcutHint label="Previous Group" keys={["←", "A"]} />
+              </TooltipContent>
             </Tooltip>
 
             <Tooltip>
@@ -996,7 +1017,7 @@ export const DuplicateAuditSimilarMedia = React.memo<
               <TooltipContent side="top">
                 {activeGroupIndex === duplicateGroups.length - 1
                   ? "Finish & View Summary"
-                  : "Next Group (→ / D)"}
+                  : <ShortcutHint label="Next Group" keys={["→", "D"]} />}
               </TooltipContent>
             </Tooltip>
 
@@ -1012,7 +1033,9 @@ export const DuplicateAuditSimilarMedia = React.memo<
                   <FastForward className="size-4" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent side="top">Jump to next unreviewed (Tab / N)</TooltipContent>
+              <TooltipContent side="top">
+                <ShortcutHint label="Jump to next unreviewed" keys={["Tab", "N"]} />
+              </TooltipContent>
             </Tooltip>
           </div>
         </div>

@@ -508,6 +508,7 @@ export const DuplicateAuditExactDuplicates = React.memo<
                 <DuplicateAuditExactGroupCard
                   key={virtualRow.key}
                   index={virtualRow.index}
+                  measureRef={rowVirtualizer.measureElement}
                   group={group}
                   hasOverride={hasOverride}
                   onSwapKeep={handleSwapKeep}

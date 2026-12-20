@@ -8,6 +8,7 @@ import { app, BrowserWindow, protocol, nativeTheme } from "electron"
 
 import { registerIpcHandlers } from "./ipc-router"
 import { initDatabase, closeDatabase } from "./infrastructure/database"
+import { createLimiter } from "./infrastructure/concurrency"
 import { SettingsRepository } from "./repositories/settings.repository"
 
 // Register custom media protocol to load local files safely in Electron
@@ -64,7 +65,6 @@ function createWindow(): void {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
-      backgroundThrottling: false,
     },
   })
 
@@ -177,13 +177,17 @@ import sharp from "sharp"
 
 const thumbMemCache = new Map<string, Buffer>()
 const MAX_THUMB_MEM_CACHE = 1500
+// Grid scrolling (and items streaming in during a scan) can request hundreds of thumbnails at once.
+// Each decode of a full-size photo costs tens of MB, so only a few run at a time.
+const runThumbDecode = createLimiter(3)
+
+// Video bytes flow through this process; 1 MB reads keep a high-bitrate clip to a few chunks per second
+// instead of the default 64 KB (hundreds per second)
+const MEDIA_STREAM_CHUNK_BYTES = 1024 * 1024
 
 // Enable hardware accelerated video decoding and direct composition overlays for smooth 60fps playback
 app.commandLine.appendSwitch("enable-hardware-accelerated-video-decode")
-app.commandLine.appendSwitch("ignore-gpu-blocklist")
-app.commandLine.appendSwitch("enable-features", "DirectCompositionOverlays,HardwareAccelerationMode")
-app.commandLine.appendSwitch("disable-background-timer-throttling")
-app.commandLine.appendSwitch("disable-renderer-backgrounding")
+app.commandLine.appendSwitch("enable-features", "DirectCompositionOverlays")
 
 app.whenReady().then(() => {
   // Handle media:/// requests by fetching from local file system asynchronously
@@ -240,6 +244,9 @@ app.whenReady().then(() => {
         const thumbKey = `${resolvedPath}#w=${targetWidth}#${mediaStat.etag}`
         const cachedThumb = thumbMemCache.get(thumbKey)
         if (cachedThumb) {
+          // Re-insert so eviction drops the least recently shown thumbnail, not the oldest generated
+          thumbMemCache.delete(thumbKey)
+          thumbMemCache.set(thumbKey, cachedThumb)
           return new Response(new Uint8Array(cachedThumb), {
             status: 200,
             headers: {
@@ -251,16 +258,22 @@ app.whenReady().then(() => {
         }
 
         try {
-          const thumbBuf = await sharp(resolvedPath)
-            .rotate()
-            .resize({
-              width: targetWidth,
-              height: targetWidth,
-              fit: "inside",
-              withoutEnlargement: true,
-            })
-            .webp({ quality: 80 })
-            .toBuffer()
+          const thumbBuf = await runThumbDecode(() => {
+            // The image may have scrolled out of view while this request waited for a slot
+            if (request.signal?.aborted) {
+              return Promise.reject(new Error("Request aborted"))
+            }
+            return sharp(resolvedPath, { failOn: "none", sequentialRead: true })
+              .rotate()
+              .resize({
+                width: targetWidth,
+                height: targetWidth,
+                fit: "inside",
+                withoutEnlargement: true,
+              })
+              .webp({ quality: 80 })
+              .toBuffer()
+          })
 
           if (thumbMemCache.size >= MAX_THUMB_MEM_CACHE) {
             const oldest = thumbMemCache.keys().next().value
@@ -277,6 +290,9 @@ app.whenReady().then(() => {
             },
           })
         } catch {
+          if (request.signal?.aborted) {
+            return new Response(null, { status: 499 })
+          }
           // Fall through to streaming raw file if sharp fails
         }
       }
@@ -339,6 +355,7 @@ app.whenReady().then(() => {
         const fileStream = fs.createReadStream(resolvedPath, {
           start,
           end,
+          highWaterMark: MEDIA_STREAM_CHUNK_BYTES,
         })
         if (request.signal) {
           request.signal.addEventListener("abort", () => {
@@ -359,7 +376,9 @@ app.whenReady().then(() => {
           },
         })
       } else {
-        const fileStream = fs.createReadStream(resolvedPath)
+        const fileStream = fs.createReadStream(resolvedPath, {
+          highWaterMark: MEDIA_STREAM_CHUNK_BYTES,
+        })
         if (request.signal) {
           request.signal.addEventListener("abort", () => {
             fileStream.destroy()

@@ -14,6 +14,7 @@ import {
   RotateCcw,
 } from "lucide-react"
 
+import { ShortcutHint } from "../../common/ShortcutHint"
 export interface ZoomControlsProps {
   isFullscreen: boolean
   showControls: boolean
@@ -213,7 +214,9 @@ export const ZoomControls: React.FC<ZoomControlsProps> = React.memo(
               <RotateCcwSquare className="size-4" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">Rotate Left 90° (Ctrl + ←)</TooltipContent>
+          <TooltipContent side="bottom">
+            <ShortcutHint label="Rotate Left 90°" keys={["Shift+R"]} />
+          </TooltipContent>
         </Tooltip>
 
         <Tooltip>
@@ -227,7 +230,9 @@ export const ZoomControls: React.FC<ZoomControlsProps> = React.memo(
               <RotateCwSquare className="size-4" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">Rotate Right 90° (Ctrl + →)</TooltipContent>
+          <TooltipContent side="bottom">
+            <ShortcutHint label="Rotate Right 90°" keys={["R"]} />
+          </TooltipContent>
         </Tooltip>
 
         <Tooltip>

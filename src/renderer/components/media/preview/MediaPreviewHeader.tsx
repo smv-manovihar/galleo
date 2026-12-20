@@ -13,6 +13,7 @@ import {
 import { Maximize, Minimize, Info, X, Sparkles } from "lucide-react"
 import { MediaKeyboardShortcuts } from "./MediaKeyboardShortcuts"
 
+import { ShortcutHint } from "../../common/ShortcutHint"
 interface MediaPreviewHeaderProps {
   name: string
   path: string
@@ -68,7 +69,10 @@ export const MediaPreviewHeader: React.FC<MediaPreviewHeaderProps> = React.memo(
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              {isFullscreen ? "Exit Fullscreen (F)" : "Enter Fullscreen (F)"}
+              <ShortcutHint
+                label={isFullscreen ? "Exit Fullscreen" : "Enter Fullscreen"}
+                keys={["F"]}
+              />
             </TooltipContent>
           </Tooltip>
 
@@ -84,7 +88,7 @@ export const MediaPreviewHeader: React.FC<MediaPreviewHeaderProps> = React.memo(
               </Button>
             </TooltipTrigger>
             <TooltipContent side="bottom">
-              Toggle Properties Info (I)
+              <ShortcutHint label="Toggle Properties Info" keys={["I"]} />
             </TooltipContent>
           </Tooltip>
 
@@ -122,7 +126,9 @@ export const MediaPreviewHeader: React.FC<MediaPreviewHeaderProps> = React.memo(
                 <X className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="bottom">Close Preview (Esc / Q / Z)</TooltipContent>
+            <TooltipContent side="bottom">
+              <ShortcutHint label="Close Preview" keys={["Esc", "Q", "Z"]} />
+            </TooltipContent>
           </Tooltip>
         </div>
       </DialogHeader>

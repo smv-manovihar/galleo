@@ -270,10 +270,12 @@ export const useScanStore = create<ScanState>((set, get) => ({
       if (payload.items && payload.items.length > 0) {
         pendingItemsBuffer.push(...payload.items)
         if (!flushTimeout) {
+          // Each flush rebuilds the whole item list and its caches (O(library size)),
+          // so merge streamed items in at most every 1.5 s instead of 4x per second.
           flushTimeout = setTimeout(() => {
             flushTimeout = null
             flushBuffer()
-          }, 250)
+          }, 1500)
         }
       }
     })

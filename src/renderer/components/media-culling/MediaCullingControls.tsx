@@ -14,6 +14,7 @@ import {
   type MediaCullingHistoryDialogItem,
 } from "./MediaCullingHistoryDialog"
 
+import { ShortcutHint } from "../common/ShortcutHint"
 interface MediaCullingControlsProps {
   undoStack: UndoableAction[]
   allItems: MediaItem[]
@@ -28,6 +29,8 @@ interface MediaCullingControlsProps {
   isHistoryOpen?: boolean
   onHistoryOpenChange?: (open: boolean) => void
 }
+
+const NO_ITEMS: MediaItem[] = []
 
 export const MediaCullingControls: React.FC<MediaCullingControlsProps> = ({
   undoStack,
@@ -46,7 +49,8 @@ export const MediaCullingControls: React.FC<MediaCullingControlsProps> = ({
       ? controlledHistoryOpen
       : internalHistoryOpen
   const setIsHistoryOpen = onHistoryOpenChange ?? setInternalHistoryOpen
-  const storeItems = useMediaStore((s) => s.items)
+  // The history list is the only reader; while it is closed, skip the library subscription
+  const storeItems = useMediaStore((s) => (isHistoryOpen ? s.items : NO_ITEMS))
 
   // Filter to culling-source actions only — the shared undoStack also contains
   // duplicate-audit and browse decisions which must not appear here.
@@ -120,7 +124,9 @@ export const MediaCullingControls: React.FC<MediaCullingControlsProps> = ({
                 <Undo2 className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top">Undo (↓ / S / Ctrl+Z / Backspace)</TooltipContent>
+            <TooltipContent side="top">
+              <ShortcutHint label="Undo" keys={["↓", "S", "Ctrl+Z", "Backspace"]} />
+            </TooltipContent>
           </Tooltip>
         </div>
 
@@ -138,7 +144,9 @@ export const MediaCullingControls: React.FC<MediaCullingControlsProps> = ({
                 <History className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top">History (H)</TooltipContent>
+            <TooltipContent side="top">
+              <ShortcutHint label="History" keys={["H"]} />
+            </TooltipContent>
           </Tooltip>
 
           <MediaCullingHistoryDialog
@@ -163,7 +171,9 @@ export const MediaCullingControls: React.FC<MediaCullingControlsProps> = ({
                 <Trash2 className="h-6 w-6 fill-current" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top">Delete (← / A / Del)</TooltipContent>
+            <TooltipContent side="top">
+              <ShortcutHint label="Delete" keys={["←", "A", "Del"]} />
+            </TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -177,7 +187,9 @@ export const MediaCullingControls: React.FC<MediaCullingControlsProps> = ({
                 <Bookmark className="h-6 w-6 fill-current" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent side="top">Keep (→ / D / Enter)</TooltipContent>
+            <TooltipContent side="top">
+              <ShortcutHint label="Keep" keys={["→", "D", "Enter"]} />
+            </TooltipContent>
           </Tooltip>
         </div>
       </div>

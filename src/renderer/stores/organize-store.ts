@@ -6,14 +6,27 @@ import type {
 } from "../../shared/types/ipc"
 import { useMediaStore } from "./media-store"
 
+export interface OrganizeResult {
+  mode: "move" | "copy"
+  destination: string
+  totalCount: number
+  succeededCount: number
+  failures: { file: string; error: string }[]
+  /** Set when the whole run was rejected (e.g. not enough disk space) */
+  errorMessage?: string
+}
+
 interface OrganizeState {
   isExecuting: boolean
   progress: OrganizeProgressPayload | null
+  lastResult: OrganizeResult | null
   startOrganization: (
     activeRootPath: string | string[],
     previewItems: OrganizePreviewItem[],
-    preserveOriginals: boolean
+    preserveOriginals: boolean,
+    destination: string
   ) => Promise<void>
+  clearResult: () => void
 }
 
 let cleanupProgressListener: (() => void) | null = null
@@ -21,14 +34,19 @@ let cleanupProgressListener: (() => void) | null = null
 export const useOrganizeStore = create<OrganizeState>((set) => ({
   isExecuting: false,
   progress: null,
+  lastResult: null,
 
   startOrganization: async (
     activeRootPath: string | string[],
     previewItems: OrganizePreviewItem[],
-    preserveOriginals: boolean
+    preserveOriginals: boolean,
+    destination: string
   ) => {
     if (previewItems.length === 0) return
     const count = previewItems.length
+    const mode = preserveOriginals ? "copy" : "move"
+    const verb = preserveOriginals ? "copied" : "moved"
+    const failures: OrganizeResult["failures"] = []
 
     if (cleanupProgressListener) {
       cleanupProgressListener()
@@ -37,6 +55,7 @@ export const useOrganizeStore = create<OrganizeState>((set) => ({
 
     set({
       isExecuting: true,
+      lastResult: null,
       progress: {
         processedCount: 0,
         totalCount: count,
@@ -46,22 +65,47 @@ export const useOrganizeStore = create<OrganizeState>((set) => ({
     })
 
     cleanupProgressListener = window.api.onOrganizeProgress((p) => {
+      if (!p.success) {
+        failures.push({ file: p.currentFile, error: p.error || "Unknown error" })
+      }
       set({ progress: p })
     })
 
-    toast.info("Organization started", {
-      description: `Organizing ${count} media items in background.`,
-    })
-
     try {
-      await window.api.executeOrganization(
+      const res = await window.api.executeOrganization(
         activeRootPath,
         previewItems,
         preserveOriginals
       )
-      toast.success("Files organized", {
-        description: `Relocated ${count} media items to destination.`,
+
+      if (!res.ok) {
+        const errorMessage =
+          res.error.code === "UNKNOWN"
+            ? res.error.message
+            : res.error.code === "DISK_FULL"
+              ? "Not enough free space on the destination drive"
+              : res.error.code
+        set({
+          lastResult: { mode, destination, totalCount: count, succeededCount: 0, failures: [], errorMessage },
+        })
+        toast.error("File organization failed", { description: errorMessage })
+        return
+      }
+
+      const succeededCount = count - failures.length
+      set({
+        lastResult: { mode, destination, totalCount: count, succeededCount, failures: [...failures] },
       })
+      if (failures.length === 0) {
+        toast.success(`Files ${verb}`, {
+          description: `${succeededCount} ${succeededCount === 1 ? "file" : "files"} ${verb} into date folders.`,
+        })
+      } else {
+        toast.warning("File organization finished with errors", {
+          description: `${succeededCount} ${verb}, ${failures.length} failed.`,
+        })
+      }
+
       if (activeRootPath) {
         const fetchTarget =
           typeof activeRootPath === "string"
@@ -74,10 +118,11 @@ export const useOrganizeStore = create<OrganizeState>((set) => ({
     } catch (e: unknown) {
       const err = e as Error
       console.error("Execution failed:", err)
-      toast.error("File organization failed", {
-        description:
-          err.message || "An unexpected error occurred during execution.",
+      const errorMessage = err.message || "An unexpected error occurred during execution."
+      set({
+        lastResult: { mode, destination, totalCount: count, succeededCount: 0, failures: [], errorMessage },
       })
+      toast.error("File organization failed", { description: errorMessage })
     } finally {
       if (cleanupProgressListener) {
         cleanupProgressListener()
@@ -86,4 +131,6 @@ export const useOrganizeStore = create<OrganizeState>((set) => ({
       set({ isExecuting: false, progress: null })
     }
   },
+
+  clearResult: () => set({ lastResult: null }),
 }))

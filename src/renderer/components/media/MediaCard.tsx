@@ -16,6 +16,7 @@ import { formatBytes } from "../../lib/format"
 import { getFileManagerName } from "../../lib/os"
 import { ENABLE_AI_FEATURES } from "../../../shared/constants"
 import { useMediaStore } from "../../stores/media-store"
+import { useReviewedItem } from "../../stores/session-store"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -78,6 +79,7 @@ const MediaCardThumb: React.FC<{ item: MediaItem; thumbUrl: string }> = ({
     <img
       src={activeSrc}
       alt={item.name}
+      decoding="async"
       onError={() => {
         if (!fallbackToOrig && item.path && activeSrc !== toMediaUrl(item.path)) {
           setFallbackToOrig(true)
@@ -98,7 +100,7 @@ const MediaCardThumb: React.FC<{ item: MediaItem; thumbUrl: string }> = ({
 }
 
 const MediaCardInner: React.FC<MediaCardProps> = ({
-  item,
+  item: storedItem,
   isSelected,
   onSelectToggle,
   onPreviewOpen,
@@ -109,7 +111,10 @@ const MediaCardInner: React.FC<MediaCardProps> = ({
   onPlayOpen,
   onContextMenu,
 }) => {
-  const [isHovered, setIsHovered] = useState(false)
+  // Tooltips mount the first time the pointer reaches the action row, not on every card hover,
+  // so cards scrolling under a resting cursor don't re-render
+  const [tooltipsArmed, setTooltipsArmed] = useState(false)
+  const item = useReviewedItem(storedItem)
   const isVideo = item.mediaType === "video"
   const hasQuality = item.quality !== undefined
 
@@ -191,7 +196,7 @@ const MediaCardInner: React.FC<MediaCardProps> = ({
 
     const moreButton = (
       <DropdownMenu>
-        {isHovered ? (
+        {tooltipsArmed ? (
           <Tooltip>
             <TooltipTrigger asChild>
               <DropdownMenuTrigger asChild>
@@ -263,11 +268,12 @@ const MediaCardInner: React.FC<MediaCardProps> = ({
       </DropdownMenu>
     )
 
-    if (!isHovered) {
+    if (!tooltipsArmed) {
       return (
         <div
           className="flex items-center gap-1.5"
           onClick={(e) => e.stopPropagation()}
+          onPointerEnter={() => setTooltipsArmed(true)}
         >
           {keepButton}
           {deleteButton}
@@ -307,8 +313,6 @@ const MediaCardInner: React.FC<MediaCardProps> = ({
     <Card
       style={{ contain: "layout paint" }}
       className={`group cursor-pointer overflow-hidden border bg-card/40 p-0 py-0 transition-colors duration-150 select-none ${getBorderColor()}`}
-      onMouseEnter={() => setIsHovered(true)}
-      onMouseLeave={() => setIsHovered(false)}
       onContextMenu={(e) => {
         if (onContextMenu) {
           e.preventDefault()
@@ -358,7 +362,7 @@ const MediaCardInner: React.FC<MediaCardProps> = ({
         {isVideo && (
           <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
             <div
-              className="pointer-events-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-black/75 text-white shadow-md transition-all duration-200 group-hover:scale-110 group-hover:border-primary/50 group-hover:bg-primary group-hover:text-primary-foreground"
+              className="pointer-events-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-black/75 text-white shadow-md transition duration-200 group-hover:scale-110 group-hover:border-primary/50 group-hover:bg-primary group-hover:text-primary-foreground"
               onClick={(e) => {
                 e.stopPropagation()
                 if (onPlayOpen) {

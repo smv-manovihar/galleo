@@ -23,7 +23,9 @@ interface MediaCullingSummaryProps {
 export const MediaCullingSummary: React.FC<MediaCullingSummaryProps> = ({
   onBackToQueue,
 }) => {
-  const { decisions, startTrashingInBackground, clearSession } = useSessionStore()
+  const decisions = useSessionStore((s) => s.decisions)
+  const startTrashingInBackground = useSessionStore((s) => s.startTrashingInBackground)
+  const clearSession = useSessionStore((s) => s.clearSession)
   const items = useMediaStore((s) => s.items)
   const setCurrentView = useUIStore((s) => s.setCurrentView)
 

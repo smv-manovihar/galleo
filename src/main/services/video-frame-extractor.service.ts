@@ -25,7 +25,7 @@ export class VideoFrameExtractorService {
   ): Promise<Result<ExtractedFrame[]>> {
     try {
       const metaRes = await readVideoMetadata(videoPath)
-      const duration = metaRes.ok ? metaRes.data.duration : 0
+      const duration = metaRes.ok ? (metaRes.data.duration ?? 0) : 0
 
       const timestamps: number[] = []
       if (duration <= 0) {

@@ -1,7 +1,7 @@
 ---
 name: mobile-frontend-design
 description: >
-  Apply this skill whenever the user wants to build, audit, or refactor a UI that will be viewed on a phone. Triggers include: "make this work on mobile", "responsive design", "mobile-first", "looks broken on phone", "drawer on mobile and dialog on desktop", "mobile navigation", "overflow on mobile", "buttons too small", "fix layout for small screens", "touch-friendly UI", or any request to build a web page or React/HTML component that must work across screen sizes. Always apply this skill before writing layout code for any component that will be viewed on a phone — even when the user just says "build a landing page" or "make a settings panel". Covers: the mobile-first mental model, container-query vs media-query decisions, fluid typography, component substitution rules, navigation patterns, overflow prevention, touch targets, safe-area insets, viewport units, forms, data tables, responsive images, and a pre-flight audit checklist.
+  Apply this skill whenever the user wants to build, audit, or refactor a UI that will be viewed on a phone. Triggers include: "make this work on mobile", "responsive design", "mobile-first", "looks broken on phone", "drawer on mobile and dialog on desktop", "mobile navigation", "overflow on mobile", "fix layout for small screens", "touch-friendly UI", or any request to build a web page or React/HTML component that must work across screen sizes. Always apply this skill before writing layout code for any component that will be viewed on a phone — even when the user just says "build a landing page" or "make a settings panel". Covers: the mobile-first mental model, container-query vs media-query decisions, fluid typography, component substitution rules, navigation patterns, overflow prevention, touch interaction, safe-area insets, viewport units, forms, data tables, responsive images, and a pre-flight audit checklist.
 ---
 
 # Mobile-First Design
@@ -110,7 +110,7 @@ Pick the right component per screen size. These are correctness decisions, not s
 | **Primary navigation (6+ dests)** | Bottom tab bar for the top 3–5 + "More" → drawer/sheet for the rest (Priority+ pattern) | Top navbar or sidebar |
 | **Secondary / rare nav** | Hamburger → slide-in drawer (closes on backdrop tap + Esc) | Sidebar or overflow menu |
 | **Settings / filters / sort** | Bottom sheet (slides up, drag handle, swipe-to-dismiss) | Popover, side sheet, or inline sidebar |
-| **Confirmation / destructive alert** | Dialog, full-width with large targets | Standard centered modal |
+| **Confirmation / destructive alert** | Dialog, full-width | Standard centered modal |
 | **Row/card extra actions** | Tap-to-expand accordion or bottom-sheet action list | Visible inline action buttons |
 | **Sidebar / filter panel** | Off-canvas drawer, toggled by a button | Persistent inline sidebar |
 | **Data table (many columns)** | Card list (one card per row) or accordion | Full table |
@@ -131,7 +131,7 @@ Pick the right component per screen size. These are correctness decisions, not s
 
 **Bottom sheet is the dominant container for secondary content.** Settings, filters, confirmations, previews, share, and overflow actions all belong in a draggable bottom-anchored panel (the mobile replacement for every popover/floating panel). It must have a visible grab handle, support drag-to-dismiss, and convert to a popover or side sheet on desktop. Use a full-screen takeover only when the task genuinely deserves the whole screen.
 
-**Drawer vs Dialog.** Drawer (slides from an edge, non-blocking) for navigation and supplementary content that needs no immediate decision. Dialog (modal, blocks background) only when the user *must* decide before continuing — confirmations, warnings, critical errors. On mobile, dialogs are full-width with large targets; never a fixed pixel width.
+**Drawer vs Dialog.** Drawer (slides from an edge, non-blocking) for navigation and supplementary content that needs no immediate decision. Dialog (modal, blocks background) only when the user *must* decide before continuing — confirmations, warnings, critical errors. On mobile, dialogs are full-width; never a fixed pixel width.
 
 **Gestures are accelerators, never the only path.** Swipe/long-press are hard to discover. Always keep a visible control for any core action and treat gestures as optional speed-ups. Pair them with haptic feedback where available.
 
@@ -148,7 +148,7 @@ Secondary / rare items → hamburger → drawer (never primary nav)
 ```
 
 - Bottom nav/tab bar is `position: fixed; bottom: 0` with `padding-bottom: env(safe-area-inset-bottom)`.
-- Hamburger and close triggers should be touch-friendly and proportionally padded; drawer closes on backdrop tap and `Escape`.
+- Hamburger and close triggers carry accessible labels; drawer closes on backdrop tap and `Escape`.
 - Active/selected state is always visually distinct; users must never guess where they are.
 - Nav `z-index` sits above page content but below dialogs.
 - Nav items never require horizontal scroll — collapse overflow into "More".
@@ -186,27 +186,45 @@ Horizontal scrolling on mobile = broken, unless inside a deliberately scrollable
 
 ---
 
-## Touch targets
+## Touch interaction
 
-- Interactive elements must be proportionally sized and touch-friendly on mobile while scaling cleanly across screen sizes.
-- Maintain adequate proportional spacing (`gap-2 sm:gap-3`) between adjacent targets.
-- Icon-only buttons should use relative padding, touch-friendly hit areas, and accessible labels; avoid hardcoded pixel dimensions or hover-only tooltips on touch devices.
+Control sizes follow the design system; there is no minimum touch-target size to enforce, and never resize a button just for mobile.
+- Keep adjacent controls separated (`gap-2 sm:gap-3`) so one tap doesn't land on its neighbour.
+- Icon-only buttons carry accessible labels.
 
 ```jsx
-// CORRECT — proportional, touch-friendly sizing with screen-reader label
-<button className="p-2 sm:p-3 rounded-lg text-muted-foreground hover:text-foreground transition-colors" aria-label="Close">
-  <XIcon className="size-5 sm:size-4" />
+// CORRECT — icon-only button with a screen-reader label
+<button className="rounded-lg text-muted-foreground hover:text-foreground transition-colors" aria-label="Close">
+  <XIcon className="size-4" />
 </button>
 ```
 
-**Thumb zone.** The lower screen area is the comfortable one-handed reach zone on mobile devices. Put primary actions, the tab bar, and any FAB there. Push destructive or rare actions (delete, sign out) to the upper zone so they are harder to hit by accident. Proportional scaling ensures controls remain comfortably reachable across all viewports.
+**Thumb zone.** The lower screen area is the comfortable one-handed reach zone on mobile devices. Put primary actions, the tab bar, and any FAB there. Push destructive or rare actions (delete, sign out) to the upper zone so they are harder to hit by accident.
+
+### Hover parity
+**Everything hover reveals on desktop is reachable on touch, in some form.** Hover is an accelerator, never the only path — the same rule as gestures. Keep the desktop hover; add the touch path beside it.
+
+| Desktop hover reveals | Touch path |
+|---|---|
+| Tooltip / help text | inline text, or a tap-to-open info popover |
+| Row or card actions | always visible on touch, or a "…" overflow menu |
+| Hover card / preview | tap to expand, or open the detail |
+| Hover menu / mega menu | tap-triggered menu, sheet, or drawer |
+| Hover-only state (peek, reveal-on-hover text, preview) | shown by default on touch, or a tap toggles it |
+
+Show hover-revealed controls by default on touch with Tailwind v4's `pointer-coarse:` variant, and on keyboard focus with `focus-within`:
+```jsx
+<div className="opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100">
+  {/* row actions */}
+</div>
+```
+
 
 ---
 
 ## Buttons
 
 - Primary action: `w-full` on mobile, `md:w-auto` on desktop. Never blanket-apply `w-full` to desktop buttons.
-- Scale height and padding proportionally (`py-2 px-4 sm:px-6`); font ≥ `text-sm` sm:`text-base`.
 - Place primary CTA at the bottom of the form/screen; make it sticky when the form is long, with `safe-area-inset-bottom` padding so the keyboard doesn't bury it.
 - Put a destructive secondary action *above* the primary (users scan bottom-up); keep proportional gaps between buttons.
 - Always show a disabled + spinner loading state to prevent double-submit on slow networks.
@@ -237,7 +255,7 @@ What to do:
 - **Clamp supplementary text to 2–3 lines** with `line-clamp` (`-webkit-line-clamp` / Tailwind `line-clamp-2`) and pair it with a **"Show more" / "Show less"** toggle that expands in place. Never clamp without giving a way to read the rest.
 - **Collapse secondary blocks** (long descriptions, specs, FAQs, metadata, "about" copy) behind an accordion, a tap-to-expand card, or native `<details>`/`<summary>` — zero-JS, accessible, and keyboard-operable by default.
 - **Push deep detail off the page** entirely: show a 1–2 line summary with a "View details" affordance that opens a bottom sheet or a dedicated screen, rather than rendering everything inline.
-- Make the disclosure affordance obvious (a "Show more" link or chevron) with a touch-friendly proportional hit target; toggle its label and `aria-expanded` state.
+- Make the disclosure affordance obvious (a "Show more" link or chevron); toggle its label and `aria-expanded` state.
 - Default to **collapsed** for anything in the *Should-show* / *Can-show* tiers; keep it expanded only when the text is the primary content.
 
 What to avoid:
@@ -354,9 +372,9 @@ Verify on a real phone or a 375px viewport before declaring "mobile-ready". Also
 
 **Container queries** — reusable components respond to their container, not the viewport · verified in every context they appear (sidebar, grid, modal).
 
-**Navigation** — primary nav is a visible bottom bar (not a hamburger) · desktop nav is `hidden md:block`, mobile nav is separate · close button is touch-friendly and proportional · active route indicated · drawer closes on backdrop + Esc.
+**Navigation** — primary nav is a visible bottom bar (not a hamburger) · desktop nav is `hidden md:block`, mobile nav is separate · close button has an accessible label · active route indicated · drawer closes on backdrop + Esc.
 
-**Touch** — targets are touch-friendly and proportionally sized · adequate separation between targets · no hover-only interactions · no action reachable only by gesture.
+**Touch** — adequate separation between controls · everything hover reveals has a touch path (Hover parity) · no action reachable only by gesture.
 
 **Forms** — inputs ≥ 16px (no zoom) · labels above · errors inline · submit reachable with keyboard open · correct `type` attributes.
 
@@ -384,8 +402,8 @@ Verify on a real phone or a 375px viewport before declaring "mobile-ready". Also
 | `100vh` full-screen layout | Broken on mobile Safari | `100svh` / `100dvh` |
 | Input font-size 14px | iOS focus-zoom | 16px minimum |
 | Hover-only mega menu | Unusable on touch | Tap-triggered drawer/sheet |
+| Row actions shown only on hover | Invisible on touch | `pointer-coarse:opacity-100`, or a "…" menu |
 | Fixed sidebar on mobile | Covers content, no close | `hidden md:block` + hamburger |
-| Desktop-size buttons on mobile | Too small to tap | `py-3 text-base` on base |
 | Multi-column form on mobile | Cramped fields | Force single column |
 | 6+ column table, no scroll | Escapes viewport | `overflow-x-auto` or card list |
 | Breakpoint-jumped font sizes | Janky scaling, many overrides | `clamp()` fluid type |

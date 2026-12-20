@@ -29,12 +29,10 @@ import { AIConfig } from "../components/settings/AIConfig"
 import { ENABLE_AI_FEATURES } from "../../shared/constants"
 
 export const SettingsPage: React.FC = () => {
-  const {
-    activeSettingsTab,
-    setActiveSettingsTab,
-    updateInfo,
-    dismissedVersion,
-  } = useUIStore()
+  const activeSettingsTab = useUIStore((s) => s.activeSettingsTab)
+  const setActiveSettingsTab = useUIStore((s) => s.setActiveSettingsTab)
+  const updateInfo = useUIStore((s) => s.updateInfo)
+  const dismissedVersion = useUIStore((s) => s.dismissedVersion)
 
   interface TabItem {
     value:

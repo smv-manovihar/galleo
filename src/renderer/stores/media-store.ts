@@ -11,6 +11,7 @@ import {
   getSimilaritySortedItems,
   DEFAULT_SIMILARITY_RADIUS,
 } from "../lib/similarity"
+import { parseSearchQuery, matchesSearch } from "../lib/media-search"
 
 export interface CachedDashboardMetrics {
   totalFiles: number
@@ -84,17 +85,14 @@ export function filterAndSortItems(
       ? activeRootPath.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "")
       : null
   const normRootSlash = normRoot ? normRoot + "/" : null
-  const q = searchQuery.trim().length > 0 ? searchQuery.toLowerCase() : null
+  const searchTerms = parseSearchQuery(searchQuery)
 
-  // Precompute lowercased strings once per item when text-search or root-path filter is active
+  // Precompute normalized paths once per item when the root-path filter is active
   // to avoid allocating new strings on every item in every filter pass.
-  let normNames: string[] | null = null
   let normPaths: string[] | null = null
-  if (q || normRoot) {
-    normNames = new Array(baseItems.length)
+  if (normRoot) {
     normPaths = new Array(baseItems.length)
     for (let i = 0; i < baseItems.length; i++) {
-      normNames[i] = baseItems[i].name.toLowerCase()
       normPaths[i] = baseItems[i].path.replace(/\\/g, "/").toLowerCase()
     }
   }
@@ -108,11 +106,12 @@ export function filterAndSortItems(
       }
     }
 
-    // 1. Text Search Filter
-    if (q && normNames && normPaths) {
-      if (!normNames[idx].includes(q) && !normPaths[idx].includes(q)) {
-        return false
-      }
+    // 1. Search: every term must match the name, folders, date or a named property
+    if (
+      searchTerms.length > 0 &&
+      !matchesSearch(item, searchTerms, decisions[item.id] || item.reviewState)
+    ) {
+      return false
     }
 
     // 2. Type Filter (photo / video)
@@ -298,6 +297,15 @@ export interface MediaState {
       | Map<string, "keep" | "delete" | "skipped" | "pending">
       | Record<string, "keep" | "delete" | "skipped" | "pending">
   ) => void
+  /**
+   * Adjusts the cached review counts for a decision change without touching `items`,
+   * so a keep/delete costs O(changed ids) instead of a pass over the whole library.
+   */
+  applyDecisionMetrics: (
+    mediaIds: Iterable<string>,
+    prevDecisions: Record<string, "keep" | "delete" | "skipped">,
+    nextDecisions: Record<string, "keep" | "delete" | "skipped">
+  ) => void
   removeItems: (ids: string[]) => void
   getFilteredItems: () => MediaItem[]
   getDashboardMetrics: () => CachedDashboardMetrics
@@ -322,6 +330,18 @@ const DEFAULT_METRICS: CachedDashboardMetrics = {
   duplicateSavedBytes: 0,
   blurrySavedBytes: 0,
   totalWastedBytes: 0,
+}
+
+let indexedItems: MediaItem[] | null = null
+let itemIndex = new Map<string, MediaItem>()
+
+/** id → item lookup over `items`, rebuilt only the first time it is read after `items` changes */
+export function getItemIndex(items: MediaItem[]): Map<string, MediaItem> {
+  if (indexedItems !== items) {
+    itemIndex = new Map(items.map((item) => [item.id, item]))
+    indexedItems = items
+  }
+  return itemIndex
 }
 
 function computeMetricsForItems(items: MediaItem[]): CachedDashboardMetrics {
@@ -482,6 +502,9 @@ function computeCaches(
   return { cachedMetrics, cachedDuplicateGroups, cachedRootItemCounts: rootItemCounts }
 }
 
+// Incremented per fetchMediaItems call so a slow, superseded response cannot overwrite newer state
+let fetchMediaItemsSeq = 0
+
 export const useMediaStore: UseBoundStore<StoreApi<MediaState>> = create<MediaState>((set, get) => ({
   items: [],
   cachedMetrics: DEFAULT_METRICS,
@@ -550,6 +573,53 @@ export const useMediaStore: UseBoundStore<StoreApi<MediaState>> = create<MediaSt
     set({ items: updatedItems, cachedMetrics })
   },
 
+  applyDecisionMetrics: (mediaIds, prevDecisions, nextDecisions) => {
+    const { items, activeRootPath, cachedMetrics } = get()
+    const index = getItemIndex(items)
+    const normRoot =
+      activeRootPath && activeRootPath !== "all"
+        ? activeRootPath.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "")
+        : null
+
+    let { keptCount, trashCount, pendingCount } = cachedMetrics
+    let changed = false
+    for (const id of mediaIds) {
+      const item = index.get(id)
+      if (!item) continue
+      if (normRoot) {
+        const itemNorm = item.path.replace(/\\/g, "/").toLowerCase()
+        if (itemNorm !== normRoot && !itemNorm.startsWith(normRoot + "/")) continue
+      }
+      // Same bucketing as computeMetricsForItems: the decision wins over the stored state
+      const before = prevDecisions[id] || item.reviewState
+      const after = nextDecisions[id] || item.reviewState
+      if (before === after) continue
+      changed = true
+      if (before === "keep") keptCount--
+      else if (before === "delete") trashCount--
+      else pendingCount--
+      if (after === "keep") keptCount++
+      else if (after === "delete") trashCount++
+      else pendingCount++
+    }
+    if (!changed) return
+
+    const reviewedCount = keptCount + trashCount
+    set({
+      cachedMetrics: {
+        ...cachedMetrics,
+        keptCount,
+        trashCount,
+        pendingCount,
+        reviewedCount,
+        reviewProgress:
+          cachedMetrics.totalFiles > 0
+            ? Math.round((reviewedCount / cachedMetrics.totalFiles) * 100)
+            : 0,
+      },
+    })
+  },
+
   removeItems: (ids: string[]) => {
     if (ids.length === 0) return
     const { items, activeRootPath } = get()
@@ -566,24 +636,28 @@ export const useMediaStore: UseBoundStore<StoreApi<MediaState>> = create<MediaSt
   },
 
   fetchMediaItems: async (folderPath: string) => {
+    const requestSeq = ++fetchMediaItemsSeq
     set({ isLoading: true, activeRootPath: folderPath })
     try {
       // Always fetch all items to keep full store items map intact for all roots
       const items = await window.api.getMediaItems("all")
+      // A newer fetch (e.g. the user switched folders) superseded this one
+      if (requestSeq !== fetchMediaItemsSeq) return
 
       // Filter out items belonging to disabled root folders
       const { settings } = useSettingsStore.getState()
       const disabledPrefixes = settings.folders.roots
         .filter((r) => !r.enabled)
-        .map((r) => r.path.replace(/\\/g, "/").toLowerCase())
+        .map((r) => r.path.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, ""))
 
       const visibleItems =
         disabledPrefixes.length === 0
           ? items
           : items.filter((item) => {
               const normalizedPath = item.path.replace(/\\/g, "/").toLowerCase()
-              return !disabledPrefixes.some((prefix) =>
-                normalizedPath.startsWith(prefix)
+              return !disabledPrefixes.some(
+                (prefix) =>
+                  normalizedPath === prefix || normalizedPath.startsWith(prefix + "/")
               )
             })
 
@@ -605,6 +679,7 @@ export const useMediaStore: UseBoundStore<StoreApi<MediaState>> = create<MediaSt
           .catch(() => {})
       }
     } catch (e: unknown) {
+      if (requestSeq !== fetchMediaItemsSeq) return
       const err = e as Error
       console.error("[media-store] fetchMediaItems failed:", err)
       toast.error("Failed to load media library", {

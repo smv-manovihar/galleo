@@ -9,13 +9,35 @@ function normalizeFolderPath(folderPath: string): string {
   return folderPath.replace(/\\/g, "/").toLowerCase().replace(/\/+$/, "")
 }
 
+/** What the last save wrote for a session, so the next save can write only what changed */
+interface WrittenSession {
+  decisions: Map<string, string>
+  undo: Map<string, string>
+}
+
+const writtenSessions = new Map<string, WrittenSession>()
+
+/** The fields of an undo action that can change after it is created (bulk decision changes) */
+function undoSignature(action: UndoableAction): string {
+  return `${action.type}|${action.newState.reviewState ?? ""}|${action.newState.source ?? ""}|${action.newState.batchId ?? ""}`
+}
+
+function snapshotSession(cp: SessionCheckpoint): WrittenSession {
+  return {
+    decisions: new Map(Object.entries(cp.decisions)),
+    undo: new Map(cp.undoStack.map((action) => [action.id, undoSignature(action)])),
+  }
+}
+
 export class SessionRepository {
   private getDb(): Database {
     return initDatabase()
   }
 
   /**
-   * Saves a full review session checkpoint including decisions and undo history.
+   * Saves a review session checkpoint including decisions and undo history.
+   * After the first save of a session only the rows that changed are written, so the cost of a
+   * save follows the size of the change instead of the size of the session.
    */
   public saveCheckpoint(checkpoint: SessionCheckpoint): void {
     const db = this.getDb()
@@ -51,6 +73,7 @@ export class SessionRepository {
       if (oldRow && oldRow.session_id !== cp.sessionId) {
         clearDecisions.run(oldRow.session_id)
         clearUndo.run(oldRow.session_id)
+        writtenSessions.delete(oldRow.session_id)
       }
 
       // 1. Upsert core session record
@@ -61,6 +84,12 @@ export class SessionRepository {
         currentIndex: cp.currentIndex,
         savedAt: cp.savedAt,
       })
+
+      const written = writtenSessions.get(cp.sessionId)
+      if (written && this.storedRowsMatch(db, cp.sessionId, written)) {
+        this.writeChangedRows(db, cp, written)
+        return
+      }
 
       // 2. Clear old decisions for this session & insert active ones in chunked batches
       clearDecisions.run(cp.sessionId)
@@ -111,6 +140,67 @@ export class SessionRepository {
     })
 
     transaction(checkpoint)
+    writtenSessions.set(checkpoint.sessionId, snapshotSession(checkpoint))
+  }
+
+  /**
+   * Other code deletes session rows in bulk (library reset, orphan cleanup). If the stored row
+   * counts no longer match what was last written, the next save falls back to a full rewrite.
+   */
+  private storedRowsMatch(db: Database, sessionId: string, written: WrittenSession): boolean {
+    const decisions = db
+      .prepare("SELECT COUNT(*) AS n FROM session_decisions WHERE session_id = ?")
+      .get(sessionId) as { n: number }
+    const undo = db
+      .prepare("SELECT COUNT(*) AS n FROM undo_actions WHERE session_id = ?")
+      .get(sessionId) as { n: number }
+    return decisions.n === written.decisions.size && undo.n === written.undo.size
+  }
+
+  private writeChangedRows(db: Database, cp: SessionCheckpoint, written: WrittenSession): void {
+    const upsertDecision = db.prepare(
+      "INSERT OR REPLACE INTO session_decisions (session_id, media_id, decision) VALUES (?, ?, ?)"
+    )
+    const deleteDecision = db.prepare(
+      "DELETE FROM session_decisions WHERE session_id = ? AND media_id = ?"
+    )
+    const upsertUndo = db.prepare(`
+      INSERT OR REPLACE INTO undo_actions (id, session_id, media_id, type, timestamp, previous_state, new_state)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `)
+    const deleteUndo = db.prepare("DELETE FROM undo_actions WHERE id = ?")
+
+    for (const [mediaId, decision] of Object.entries(cp.decisions)) {
+      if (written.decisions.get(mediaId) !== decision) {
+        upsertDecision.run(cp.sessionId, mediaId, decision)
+      }
+    }
+    for (const mediaId of written.decisions.keys()) {
+      if (!Object.hasOwn(cp.decisions, mediaId)) {
+        deleteDecision.run(cp.sessionId, mediaId)
+      }
+    }
+
+    const currentUndoIds = new Set<string>()
+    for (const action of cp.undoStack) {
+      currentUndoIds.add(action.id)
+      if (written.undo.get(action.id) !== undoSignature(action)) {
+        upsertUndo.run(
+          action.id,
+          cp.sessionId,
+          action.mediaId,
+          action.type,
+          action.timestamp,
+          JSON.stringify(action.previousState),
+          JSON.stringify(action.newState)
+        )
+      }
+    }
+    for (const id of written.undo.keys()) {
+      if (!currentUndoIds.has(id)) {
+        deleteUndo.run(id)
+      }
+    }
   }
 
   /**
@@ -188,6 +278,7 @@ export class SessionRepository {
    * Deletes session checkpoint metadata when review is committed or cleared.
    */
   public clearCheckpoint(folderPath: string): void {
+    writtenSessions.clear()
     const db = this.getDb()
     const folderNorm = normalizeFolderPath(folderPath)
 

@@ -107,7 +107,7 @@ const SidebarUpdateBanner: React.FC = React.memo(() => {
             ) : isDownloadingUpdate ? (
               <Loader2 className="size-3.5 shrink-0 animate-spin text-emerald-500" />
             ) : (
-              <span className="size-2 shrink-0 animate-pulse rounded-full bg-emerald-500" />
+              <span className="size-2 shrink-0 rounded-full bg-emerald-500" />
             )}
             <span className="truncate">
               {isUpdateDownloaded
@@ -304,7 +304,7 @@ export const AppSidebar: React.FC = () => {
                     {item.view === "settings" &&
                       updateInfo?.updateAvailable &&
                       updateInfo.latestVersion !== dismissedVersion && (
-                        <span className="ml-auto flex h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500" />
+                        <span className="ml-auto flex h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
                       )}
                   </SidebarMenuButton>
                 </SidebarMenuItem>
@@ -433,7 +433,7 @@ export const AppSidebar: React.FC = () => {
                                   <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-amber-400" />
                                 )}
                                 {mightNeedRescan && (
-                                  <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-sky-400 animate-pulse" />
+                                  <span className="ml-auto h-2 w-2 shrink-0 rounded-full bg-sky-400" />
                                 )}
                               </SidebarMenuButton>
                             </TooltipTrigger>

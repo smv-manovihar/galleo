@@ -29,8 +29,10 @@ import {
 } from "@/components/ui/tooltip"
 
 export const FolderConfig: React.FC = () => {
-  const { settings, addRootFolder, removeRootFolder, toggleRootFolder } =
-    useSettingsStore()
+  const settings = useSettingsStore((s) => s.settings)
+  const addRootFolder = useSettingsStore((s) => s.addRootFolder)
+  const removeRootFolder = useSettingsStore((s) => s.removeRootFolder)
+  const toggleRootFolder = useSettingsStore((s) => s.toggleRootFolder)
   const [folderToDelete, setFolderToDelete] = useState<string | null>(null)
 
   const handleAddFolder = async () => {

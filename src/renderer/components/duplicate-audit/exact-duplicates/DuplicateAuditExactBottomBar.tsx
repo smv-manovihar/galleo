@@ -82,7 +82,7 @@ export const DuplicateAuditExactBottomBar = React.memo<
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-4 z-40 flex justify-center px-4 select-none">
-      <div className="pointer-events-auto flex h-11 items-center flex-nowrap shrink-0 whitespace-nowrap gap-2.5 rounded-xl border border-border/80 bg-card/60 px-2.5 shadow-xl backdrop-blur-xl ring-1 ring-foreground/5 overflow-x-auto scrollbar-none">
+      <div className="pointer-events-auto flex h-11 items-center flex-nowrap shrink-0 whitespace-nowrap gap-2.5 rounded-xl border border-border/80 bg-card/95 px-2.5 shadow-xl ring-1 ring-foreground/5 overflow-x-auto scrollbar-none">
         {/* Auto-Keep & Folder Rules Popover */}
         <div className="shrink-0">
           <Popover open={isStrategyPopoverOpen} onOpenChange={setIsStrategyPopoverOpen}>
@@ -114,7 +114,7 @@ export const DuplicateAuditExactBottomBar = React.memo<
               side="top"
               sideOffset={12}
               alignOffset={-4}
-              className="w-84 p-3 select-none rounded-xl border border-border/80 bg-card/70 shadow-2xl backdrop-blur-xl ring-1 ring-foreground/5 gap-2.5"
+              className="w-84 p-3 select-none rounded-xl border border-border/80 bg-card/95 shadow-2xl ring-1 ring-foreground/5 gap-2.5"
             >
               {/* Popover Header */}
               <div className="flex items-center justify-between pb-2 border-b border-border/50">
@@ -290,7 +290,7 @@ export const DuplicateAuditExactBottomBar = React.memo<
                   align="center"
                   side="top"
                   sideOffset={12}
-                  className="w-84 p-3 select-none rounded-xl border border-border/80 bg-card/70 shadow-2xl backdrop-blur-xl ring-1 ring-foreground/5 gap-2.5"
+                  className="w-84 p-3 select-none rounded-xl border border-border/80 bg-card/95 shadow-2xl ring-1 ring-foreground/5 gap-2.5"
                 >
                   {/* Popover Header */}
                   <div className="flex items-center justify-between pb-2 border-b border-border/50">

@@ -673,7 +673,7 @@ const TopBarSearch: React.FC = () => {
 TopBarSearch.displayName = "TopBarSearch"
 
 export const TopBar: React.FC = () => {
-  const { currentView } = useUIStore()
+  const currentView = useUIStore((s) => s.currentView)
   const { theme, setTheme } = useTheme()
   const isScanning = useScanStore((state) => state.isScanning)
   const isStopping = useScanStore((state) => state.isStopping)

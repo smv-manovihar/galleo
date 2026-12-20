@@ -123,46 +123,52 @@ export const MediaPropertiesPanel: React.FC<MediaPropertiesPanelProps> = React.m
           </h5>
 
           <div className="flex justify-between gap-2">
-            <span className="flex items-center gap-1 font-semibold text-primary">
-              <Calendar className="size-4 text-primary" /> Resolved Date ({formattedDates.resolvedSourceLabel})
+            <span className="flex min-w-0 items-start gap-1 font-semibold text-primary">
+              <Calendar className="mt-0.5 size-4 shrink-0 text-primary" />
+              <span className="flex min-w-0 flex-col">
+                <span>Resolved Date</span>
+                <span className="truncate text-xs font-normal text-muted-foreground">
+                  from {formattedDates.resolvedSourceLabel}
+                </span>
+              </span>
             </span>
-            <span className="max-w-44 truncate font-bold text-primary">
+            <span className="shrink-0 font-bold whitespace-nowrap text-primary">
               {formattedDates.targetDate}
             </span>
           </div>
 
           <div className="flex justify-between gap-2">
-            <span className="flex items-center gap-1 text-muted-foreground">
-              <Calendar className="size-4" /> EXIF Date
+            <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+              <Calendar className="size-4 shrink-0" /> EXIF Date
             </span>
-            <span className="max-w-44 truncate font-medium text-foreground">
+            <span className="shrink-0 font-medium whitespace-nowrap text-foreground">
               {formattedDates.exifDate}
             </span>
           </div>
 
           <div className="flex justify-between gap-2">
-            <span className="flex items-center gap-1 text-muted-foreground">
-              <Calendar className="size-4" /> Filename Inferred Date
+            <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+              <Calendar className="size-4 shrink-0" /> Filename Inferred Date
             </span>
-            <span className="max-w-44 truncate font-medium text-foreground">
+            <span className="shrink-0 font-medium whitespace-nowrap text-foreground">
               {formattedDates.inferredDate}
             </span>
           </div>
 
           <div className="flex justify-between gap-2">
-            <span className="flex items-center gap-1 text-muted-foreground">
-              <Calendar className="size-4" /> File System Created
+            <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+              <Calendar className="size-4 shrink-0" /> File System Created
             </span>
-            <span className="max-w-44 truncate font-medium text-foreground">
+            <span className="shrink-0 font-medium whitespace-nowrap text-foreground">
               {formattedDates.fsDate}
             </span>
           </div>
 
           <div className="flex justify-between gap-2">
-            <span className="flex items-center gap-1 text-muted-foreground">
-              <Calendar className="size-4" /> File System Updated
+            <span className="flex min-w-0 items-center gap-1 text-muted-foreground">
+              <Calendar className="size-4 shrink-0" /> File System Updated
             </span>
-            <span className="max-w-44 truncate font-medium text-foreground">
+            <span className="shrink-0 font-medium whitespace-nowrap text-foreground">
               {formattedDates.modifiedDate}
             </span>
           </div>

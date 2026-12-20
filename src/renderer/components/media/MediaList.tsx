@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useMediaStore } from "../../stores/media-store"
+import { useReviewedItem } from "../../stores/session-store"
 import { useSettingsStore, selectIsScanned } from "../../stores/settings-store"
 import {
   Tooltip,
@@ -50,7 +51,7 @@ interface MediaListRowProps {
 
 const MediaListRow = memo<MediaListRowProps>(
   ({
-    item,
+    item: storedItem,
     isSelected,
     gridStyle,
     virtualRowStart,
@@ -61,6 +62,7 @@ const MediaListRow = memo<MediaListRowProps>(
     onPlayOpen,
     onContextMenu,
   }) => {
+    const item = useReviewedItem(storedItem)
     const isVideo = item.mediaType === "video"
     const score = item.quality?.compositeScore ?? null
 
@@ -73,7 +75,7 @@ const MediaListRow = memo<MediaListRowProps>(
           transform: `translateY(${virtualRowStart}px)`,
           contain: "layout paint",
         }}
-        className={`group absolute top-0 left-0 grid w-full cursor-pointer items-center border-b border-border/40 text-xs transition-colors duration-100 will-change-transform hover:bg-accent/40 select-none ${
+        className={`group absolute top-0 left-0 grid w-full cursor-pointer items-center border-b border-border/40 text-xs transition-colors duration-100 hover:bg-accent/40 select-none ${
           isSelected
             ? "bg-primary/10 hover:bg-primary/15 border-l-2 border-l-primary"
             : ""
@@ -468,11 +470,7 @@ const MediaListComponent: React.FC<MediaListProps> = ({
   )
 
   const activeRootPath = useMediaStore((s) => s.activeRootPath)
-  const settings = useSettingsStore((s) => s.settings)
-
-  const isScanned = useMemo(() => {
-    return selectIsScanned(settings, activeRootPath)
-  }, [settings, activeRootPath])
+  const isScanned = useSettingsStore((s) => selectIsScanned(s.settings, activeRootPath))
 
   if (items.length === 0) {
     if (footer) {

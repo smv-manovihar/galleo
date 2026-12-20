@@ -49,10 +49,18 @@ export async function runFfmpeg(
   if (!binary) {
     throw new Error("FFmpeg binary not found")
   }
-  await execFileAsync(binary, args, {
-    timeout: timeoutMs,
-    maxBuffer: 10 * 1024 * 1024,
-  })
+  // Global flags: no stdin, errors-only logging (keeps the captured stderr tiny), and capped
+  // decoder threads for the first input; ffmpeg defaults to cores+1 frame threads, which costs
+  // hundreds of MB per 4K stream while scan concurrency already runs several videos at once.
+  await execFileAsync(
+    binary,
+    ["-hide_banner", "-loglevel", "error", "-nostdin", "-threads", "2", ...args],
+    {
+      timeout: timeoutMs,
+      maxBuffer: 10 * 1024 * 1024,
+      windowsHide: true,
+    }
+  )
 }
 
 interface FfprobeStream {
@@ -155,17 +163,44 @@ export async function generateVideoThumbnail(
   }
 }
 
+// Relative positions of the fingerprint frames. Spread across the timeline because the opening
+// seconds (intros, title and menu screens) are often identical across unrelated videos.
+const KEYFRAME_POSITIONS = [0.15, 0.38, 0.62, 0.85]
+const MIN_DURATION_FOR_SPREAD_KEYFRAMES = 8
+
 /**
  * Extracts up to 4 lightweight representative I-frames (keyframes) from a video.
- * Uses -skip_frame nokey and pict_type=I to grab native container keyframes without decoding delta P/B-frames.
+ * With a known duration, one keyframe is taken near each of KEYFRAME_POSITIONS (fast seek + -skip_frame nokey,
+ * so only that keyframe is decoded); otherwise the first keyframes are used.
  * Scales to 120px width for fast perceptual hashing.
  */
 export async function generateVideoKeyframes(
   videoPath: string,
-  mediaId: string
+  mediaId: string,
+  duration?: number
 ): Promise<Result<string[]>> {
   try {
     const cacheDir = getThumbnailCacheDir()
+
+    if (duration && duration >= MIN_DURATION_FOR_SPREAD_KEYFRAMES) {
+      const args: string[] = []
+      for (const position of KEYFRAME_POSITIONS) {
+        args.push("-skip_frame", "nokey", "-ss", (duration * position).toFixed(2), "-i", videoPath)
+      }
+      KEYFRAME_POSITIONS.forEach((_, j) => {
+        const framePath = path.join(cacheDir, `temp_${mediaId}_kframe_${String(j + 1).padStart(2, "0")}.jpg`)
+        args.push("-map", `${j}:v:0`, "-frames:v", "1", "-vf", "scale=120:-2", "-q:v", "8", "-y", framePath)
+      })
+      await runFfmpeg(args, 15000).catch(() => {})
+
+      const spreadPaths = KEYFRAME_POSITIONS.map((_, j) =>
+        path.join(cacheDir, `temp_${mediaId}_kframe_${String(j + 1).padStart(2, "0")}.jpg`)
+      ).filter((p) => existsSync(p))
+      if (spreadPaths.length > 0) {
+        return ok(spreadPaths)
+      }
+    }
+
     // Using %02d to ensure standard sequential sorting and avoid index collisions (temp_id_kframe_01.jpg)
     const outputPattern = path.join(cacheDir, `temp_${mediaId}_kframe_%02d.jpg`)
 
@@ -250,7 +285,7 @@ export async function extractVideoMultiHash(
   duration?: number
 ): Promise<Result<string>> {
   try {
-    const keyframesRes = await generateVideoKeyframes(videoPath, mediaId)
+    const keyframesRes = await generateVideoKeyframes(videoPath, mediaId, duration)
 
     if (keyframesRes.ok && keyframesRes.data.length > 0) {
       const framePaths = keyframesRes.data
@@ -305,10 +340,11 @@ export async function extractVideoMultiHash(
 export async function readVideoMetadata(
   videoPath: string
 ): Promise<
-  Result<{ duration: number; width: number | null; height: number | null }>
+  Result<{ duration: number | null; width: number | null; height: number | null }>
 > {
+  // Unknown, not 0: a stored 0 passes every duration-tolerance check in duplicate matching
   const fallback = {
-    duration: 0,
+    duration: null,
     width: null,
     height: null,
   }
@@ -327,7 +363,8 @@ export async function readVideoMetadata(
         "-select_streams",
         "v:0",
         "-show_entries",
-        "stream=width,height,coded_width,coded_height,display_aspect_ratio:stream_tags=rotate:stream_side_data=rotation",
+        // "stream_side_data" is not a valid section and made ffprobe reject every call
+        "stream=width,height,coded_width,coded_height,display_aspect_ratio:stream_tags=rotate:stream_side_data_list=rotation",
         "-show_entries",
         "format=duration",
         "-of",
@@ -343,7 +380,7 @@ export async function readVideoMetadata(
     }
 
     const videoStream = metadata.streams?.[0]
-    const duration = Number(metadata.format?.duration) || 0
+    const duration = Number(metadata.format?.duration) || null
 
     // Tier 1: primary display dimensions
     let width: number | null =
@@ -395,7 +432,7 @@ export async function readVideoMetadata(
     }
 
     return ok({
-      duration: Number(duration),
+      duration,
       width,
       height,
     })

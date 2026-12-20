@@ -18,7 +18,7 @@ export const VideoCenterPlayButton: React.FC<VideoCenterPlayButtonProps> = React
       >
         <button
           type="button"
-          className="pointer-events-auto flex h-16 w-16 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-black/60 shadow-2xl backdrop-blur-md transition-transform hover:scale-110 active:scale-95"
+          className="pointer-events-auto flex h-16 w-16 cursor-pointer items-center justify-center rounded-full border border-white/25 bg-black/60 transition-transform hover:scale-110 active:scale-95"
           onClick={(e) => {
             e.stopPropagation()
             onClick(e)

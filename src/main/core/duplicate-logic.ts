@@ -235,6 +235,66 @@ export async function findDuplicates(
       return itemB.size - itemA.size
     })
 
+  // Pigeonhole candidate index for single-frame photo hashes (64 nibbles): if two such hashes
+  // are within maxDistance bits, at least one of (maxDistance + 1) disjoint nibble segments is
+  // identical in both. A photo can only ever match another 64-nibble photo, so photo anchors
+  // scan just the items sharing a segment instead of the whole library (O(n²) -> ~O(n)).
+  const SEGMENTED_HASH_LENGTH = 64
+  const segmentCount = Math.floor(maxDistance) + 1
+  const canUseSegmentIndex = segmentCount >= 1 && segmentCount <= SEGMENTED_HASH_LENGTH
+  const segmentBuckets = new Map<string, number[]>()
+
+  function isSegmentIndexable(idx: number): boolean {
+    const p = parsedItems[idx]
+    return (
+      canUseSegmentIndex &&
+      p.item.mediaType === "photo" &&
+      p.nibbles.length === SEGMENTED_HASH_LENGTH &&
+      !isDegenerateHash(p.nibbles)
+    )
+  }
+
+  function segmentKeys(nibbles: Uint8Array): string[] {
+    const keys: string[] = []
+    for (let seg = 0; seg < segmentCount; seg++) {
+      const start = Math.floor((seg * SEGMENTED_HASH_LENGTH) / segmentCount)
+      const end = Math.floor(((seg + 1) * SEGMENTED_HASH_LENGTH) / segmentCount)
+      keys.push(`${seg}:${String.fromCharCode(...nibbles.subarray(start, end))}`)
+    }
+    return keys
+  }
+
+  const itemSegmentKeys: (string[] | null)[] = new Array(n).fill(null)
+  for (let i = 0; i < n; i++) {
+    if (!isSegmentIndexable(i)) continue
+    const keys = segmentKeys(parsedItems[i].nibbles)
+    itemSegmentKeys[i] = keys
+    for (const key of keys) {
+      const bucket = segmentBuckets.get(key)
+      if (bucket) bucket.push(i)
+      else segmentBuckets.set(key, [i])
+    }
+  }
+
+  const candidateStamp = new Int32Array(n).fill(-1)
+  const allIndices = Array.from({ length: n }, (_, i) => i)
+
+  function candidatesFor(anchorIdx: number, step: number): number[] {
+    const keys = itemSegmentKeys[anchorIdx]
+    if (!keys) return allIndices
+    const candidates: number[] = []
+    for (const key of keys) {
+      for (const idx of segmentBuckets.get(key)!) {
+        if (candidateStamp[idx] !== step) {
+          candidateStamp[idx] = step
+          candidates.push(idx)
+        }
+      }
+    }
+    // Ascending order keeps cluster membership identical to the full scan
+    return candidates.sort((a, b) => a - b)
+  }
+
   for (let step = 0; step < unassignedOrder.length; step++) {
     if (step % 20 === 0) {
       await new Promise((r) => setImmediate(r))
@@ -245,7 +305,7 @@ export async function findDuplicates(
 
     const cluster: number[] = [anchorIdx]
 
-    for (let otherIdx = 0; otherIdx < n; otherIdx++) {
+    for (const otherIdx of candidatesFor(anchorIdx, step)) {
       if (otherIdx === anchorIdx || assigned[otherIdx] === 1) continue
 
       const distToAnchor = getPerceptualDistance(anchorIdx, otherIdx)

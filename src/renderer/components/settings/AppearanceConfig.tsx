@@ -16,7 +16,8 @@ import { useUIStore } from "../../stores/ui-store"
 import { Switch } from "@/components/ui/switch"
 
 export const AppearanceConfig: React.FC = () => {
-  const { settings, saveSettings } = useSettingsStore()
+  const settings = useSettingsStore((s) => s.settings)
+  const saveSettings = useSettingsStore((s) => s.saveSettings)
   const { theme, setTheme } = useTheme()
   const previewTransitionAnimation = useUIStore((s) => s.previewTransitionAnimation)
   const setPreviewTransitionAnimation = useUIStore((s) => s.setPreviewTransitionAnimation)

@@ -14,6 +14,7 @@ import { PLAYBACK_SPEEDS } from "./video-constants"
 
 import { cn } from "@/lib/utils"
 
+import { ShortcutHint } from "../../common/ShortcutHint"
 interface VideoSpeedMenuProps {
   playbackRate: number
   containerElement?: HTMLElement | null
@@ -37,7 +38,7 @@ export const VideoSpeedMenu: React.FC<VideoSpeedMenuProps> = React.memo(
             </PopoverTrigger>
           </TooltipTrigger>
           <TooltipContent side="top" container={containerElement ?? undefined}>
-            Speed ({playbackRate}x) (Shift + ← / →)
+            <ShortcutHint label={`Speed ${playbackRate}x`} keys={["Shift+<", "Shift+>"]} />
           </TooltipContent>
         </Tooltip>
         <PopoverContent
@@ -50,7 +51,7 @@ export const VideoSpeedMenu: React.FC<VideoSpeedMenuProps> = React.memo(
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5 text-2xs">
             <span className="font-semibold text-white/90">Playback Speed</span>
             <kbd className="rounded border border-white/10 bg-white/10 px-1 py-0.5 font-mono text-2xs text-white/70">
-              Shift + ← / →
+              {"Shift + < / >"}
             </kbd>
           </div>
           <div className="grid grid-cols-4 gap-1">

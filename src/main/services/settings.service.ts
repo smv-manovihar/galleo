@@ -50,13 +50,18 @@ export class SettingsService {
       }
 
       // 3. Save settings
+      const previousQuality = this.repository.getSettings().quality
       this.repository.saveSettings(settings)
       if (settings.ui?.theme) {
         nativeTheme.themeSource = settings.ui.theme
       }
 
-      // 4. Recalibrate library quality flags based on updated thresholds
-      if (settings.quality) {
+      // 4. Recalibrate library quality flags, a full-table UPDATE, only when a threshold changed
+      if (
+        settings.quality &&
+        (settings.quality.blurThreshold !== previousQuality?.blurThreshold ||
+          settings.quality.darknessThreshold !== previousQuality?.darknessThreshold)
+      ) {
         try {
           this.mediaRepository.recalibrateQualityThresholds(
             settings.quality.blurThreshold ?? 15,

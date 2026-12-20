@@ -18,7 +18,8 @@ import {
 } from "../../lib/similarity"
 
 export const QualityConfig: React.FC = () => {
-  const { settings, saveSettings } = useSettingsStore()
+  const settings = useSettingsStore((s) => s.settings)
+  const saveSettings = useSettingsStore((s) => s.saveSettings)
 
   const [blurVal, setBlurVal] = useState(settings.quality.blurThreshold)
   const [darkVal, setDarkVal] = useState(settings.quality.darknessThreshold)

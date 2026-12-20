@@ -100,7 +100,7 @@ export const DuplicateAuditCard = React.memo<DuplicateAuditCardProps>(({
       }}
       style={{ contain: "layout paint" }}
       className={cn(
-        "group relative flex w-full min-w-0 cursor-pointer overflow-hidden border bg-neutral-950/80 p-0 py-0 gap-0 transition-all duration-155 select-none",
+        "group relative flex w-full min-w-0 cursor-pointer overflow-hidden border bg-neutral-950/80 p-0 py-0 gap-0 transition duration-155 select-none",
         className ?? "h-full min-h-0",
         // Focus ring — indigo, always on top, glow shadow wins over state shadows
         isFocused && "relative z-10 ring-2 ring-indigo-400/60 shadow-[0_0_0_4px_rgba(99,102,241,0.12)]",
@@ -120,6 +120,7 @@ export const DuplicateAuditCard = React.memo<DuplicateAuditCardProps>(({
           <img
             src={safeThumbnailSrc}
             alt={item.name}
+            decoding="async"
             onError={(e) => {
               if (item.path && e.currentTarget.src !== `media:///${item.path.replace(/\\/g, "/")}`) {
                 e.currentTarget.src = `media:///${item.path.replace(/\\/g, "/")}`
@@ -143,8 +144,8 @@ export const DuplicateAuditCard = React.memo<DuplicateAuditCardProps>(({
           {isBest && (
             <Tooltip>
               <TooltipTrigger asChild>
-                <div className="group/best relative flex h-7 w-7 items-center justify-center overflow-hidden rounded-md border border-border/50 bg-black/65 shadow-xs backdrop-blur-md select-none">
-                  <div className="pointer-events-none absolute inset-0 -translate-x-full bg-linear-to-r from-transparent via-white/35 to-transparent animate-[shimmer-sweep_2.1s_ease-in-out_infinite]" />
+                <div className="group/best relative flex h-7 w-7 items-center justify-center overflow-hidden rounded-md border border-border/50 bg-black/65 shadow-xs select-none">
+                  <div className="pointer-events-none absolute inset-0 -translate-x-full bg-linear-to-r from-transparent via-white/35 to-transparent animate-[shimmer-sweep_2.1s_ease-in-out_1]" />
                   <Star className="size-3.5 fill-amber-400 text-amber-400" />
                 </div>
               </TooltipTrigger>
@@ -161,7 +162,7 @@ export const DuplicateAuditCard = React.memo<DuplicateAuditCardProps>(({
             <button
               type="button"
               onClick={handlePlayBtn}
-              className="pointer-events-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-black/70 text-white shadow-md backdrop-blur-xs transition-transform hover:scale-110 active:scale-95"
+              className="pointer-events-auto flex h-10 w-10 cursor-pointer items-center justify-center rounded-full bg-black/70 text-white shadow-md transition-transform hover:scale-110 active:scale-95"
             >
               <Play className="size-5 fill-current text-white pl-0.5" />
             </button>
@@ -170,7 +171,7 @@ export const DuplicateAuditCard = React.memo<DuplicateAuditCardProps>(({
 
         {/* Action Buttons Overlay (Top-Right) */}
         <div className="absolute top-2.5 right-2.5 z-20 flex items-center gap-1">
-          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 shadow-sm backdrop-blur-md">
+          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/60 p-0.5 shadow-sm">
             {/* Toggle Status (Keep / Delete / Pending) */}
             <Tooltip>
               <TooltipTrigger asChild>
@@ -180,7 +181,7 @@ export const DuplicateAuditCard = React.memo<DuplicateAuditCardProps>(({
                     handleClick()
                   }}
                   className={cn(
-                    "flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold shadow-xs backdrop-blur-md transition-colors select-none",
+                    "flex h-7 cursor-pointer items-center gap-1.5 rounded-md px-2.5 text-xs font-semibold shadow-xs transition-colors select-none",
                     isMarkedKeep
                       ? "border border-emerald-500/40 bg-emerald-950/90 text-emerald-200 hover:bg-emerald-900/90"
                       : isMarkedDelete

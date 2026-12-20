@@ -73,7 +73,7 @@ const BrowseToolbarComponent: React.FC<BrowseToolbarProps> = ({
   trashCount,
 }) => {
   return (
-    <div className="flex shrink-0 flex-wrap items-center justify-center sm:justify-between gap-2 rounded-2xl border border-border/80 bg-card/90 p-1.5 shadow-xl backdrop-blur-md ring-1 ring-black/5 dark:ring-white/10 select-none">
+    <div className="flex shrink-0 flex-wrap items-center justify-center sm:justify-between gap-2 rounded-2xl border border-border/80 bg-card/90 p-1.5 shadow-xl ring-1 ring-black/5 dark:ring-white/10 select-none">
       {/* Group 1: Tabs (Type & Review State) */}
       <div className="flex shrink-0 items-center gap-2">
         <Tabs

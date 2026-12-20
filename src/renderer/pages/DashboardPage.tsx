@@ -53,7 +53,8 @@ export const DashboardPage: React.FC = () => {
   const setFilterType = useMediaStore((s: MediaState) => s.setFilterType)
   const setSortBy = useMediaStore((s: MediaState) => s.setSortBy)
   const setFilterReviewState = useMediaStore((s: MediaState) => s.setFilterReviewState)
-  const { setCurrentView, setActiveSettingsTab } = useUIStore()
+  const setCurrentView = useUIStore((s) => s.setCurrentView)
+  const setActiveSettingsTab = useUIStore((s) => s.setActiveSettingsTab)
 
   const showSkeleton =
     (isLoading || !isInitialized || (roots.length > 0 && items.length === 0)) &&
@@ -491,7 +492,7 @@ export const DashboardPage: React.FC = () => {
               {/* Main Feature 1: Start Culling Session */}
               <Button
                 variant="outline"
-                className="group flex h-auto w-full cursor-pointer items-start justify-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50 whitespace-normal font-normal"
+                className="group flex h-auto w-full cursor-pointer items-center justify-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50 whitespace-normal font-normal"
                 onClick={() => {
                   setFilterReviewState("pending")
                   setCurrentView("review")
@@ -514,7 +515,7 @@ export const DashboardPage: React.FC = () => {
               {/* Main Feature 2: Resolve Duplicates */}
               <Button
                 variant="outline"
-                className="group flex h-auto w-full cursor-pointer items-start justify-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50 whitespace-normal font-normal"
+                className="group flex h-auto w-full cursor-pointer items-center justify-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50 whitespace-normal font-normal"
                 onClick={() => setCurrentView("duplicates")}
                 disabled={totalFiles === 0}
               >
@@ -534,7 +535,7 @@ export const DashboardPage: React.FC = () => {
               {/* Main Feature 3: Organize Files by Date */}
               <Button
                 variant="outline"
-                className="group flex h-auto w-full cursor-pointer items-start justify-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50 whitespace-normal font-normal"
+                className="group flex h-auto w-full cursor-pointer items-center justify-start gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3 text-left transition-colors hover:border-primary/50 hover:bg-primary/10 disabled:cursor-not-allowed disabled:opacity-50 whitespace-normal font-normal"
                 onClick={() => setCurrentView("organize")}
                 disabled={totalFiles === 0}
               >
@@ -546,7 +547,7 @@ export const DashboardPage: React.FC = () => {
                     Organize Files by Date
                   </span>
                   <p className="mt-1 text-xs leading-relaxed text-muted-foreground font-normal">
-                    Sort media into Year/Month folders
+                    Sort media into date folders
                   </p>
                 </div>
               </Button>
@@ -557,7 +558,7 @@ export const DashboardPage: React.FC = () => {
               {/* Secondary Feature 1: Browse Media Library */}
               <Button
                 variant="outline"
-                className="group flex h-auto w-full cursor-pointer items-start justify-start gap-3 rounded-lg border border-border/70 bg-background/40 p-3 text-left transition-colors hover:bg-accent/30 whitespace-normal font-normal"
+                className="group flex h-auto w-full cursor-pointer items-center justify-start gap-3 rounded-lg border border-border/70 bg-background/40 p-3 text-left transition-colors hover:bg-accent/30 whitespace-normal font-normal"
                 onClick={() => setCurrentView("browse")}
               >
                 <div className="shrink-0 rounded-md bg-muted/80 p-2 text-foreground transition-transform group-hover:scale-105">
@@ -576,7 +577,7 @@ export const DashboardPage: React.FC = () => {
               {/* Secondary Feature 2: Library Settings */}
               <Button
                 variant="outline"
-                className="group flex h-auto w-full cursor-pointer items-start justify-start gap-3 rounded-lg border border-border/70 bg-background/40 p-3 text-left transition-colors hover:bg-accent/30 whitespace-normal font-normal"
+                className="group flex h-auto w-full cursor-pointer items-center justify-start gap-3 rounded-lg border border-border/70 bg-background/40 p-3 text-left transition-colors hover:bg-accent/30 whitespace-normal font-normal"
                 onClick={() => {
                   setActiveSettingsTab("folders")
                   setCurrentView("settings")

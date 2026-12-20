@@ -99,7 +99,7 @@ export const DefaultHelp: React.FC = () => {
                 </span>
               </div>
               <span className="text-muted-foreground">
-                Search files by name or use natural language concepts powered by local AI semantic search.
+                Combine words in any order to match names, folders, dates (2024, may) and properties like video, blurry, duplicate, portrait or kept. Put - before a word to exclude it, as in beach -blurry.
               </span>
             </div>
             <div className="flex flex-col items-start gap-1 p-3 text-xs transition-colors hover:bg-muted/10 sm:grid sm:grid-cols-[180px_1fr] sm:items-center sm:gap-4">

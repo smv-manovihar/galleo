@@ -20,6 +20,7 @@ import { VideoVolumeControl } from "./VideoVolumeControl"
 import { VideoSpeedMenu } from "./VideoSpeedMenu"
 import { VideoZoomRotateMenu } from "./VideoZoomRotateMenu"
 
+import { ShortcutHint } from "../../common/ShortcutHint"
 interface VideoControlsBarProps {
   src?: string
   poster?: string
@@ -167,7 +168,7 @@ export const VideoControlsBar: React.FC<VideoControlsBarProps> = React.memo(
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="top" container={containerElement ?? undefined}>
-                  Seek Back 10s (←)
+                  <ShortcutHint label="Seek Back 10s" keys={["←"]} />
                 </TooltipContent>
               </Tooltip>
 
@@ -190,7 +191,7 @@ export const VideoControlsBar: React.FC<VideoControlsBarProps> = React.memo(
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="top" container={containerElement ?? undefined}>
-                  {isPlaying ? "Pause (Space)" : "Play (Space)"}
+                  <ShortcutHint label={isPlaying ? "Pause" : "Play"} keys={["Space"]} />
                 </TooltipContent>
               </Tooltip>
 
@@ -207,7 +208,7 @@ export const VideoControlsBar: React.FC<VideoControlsBarProps> = React.memo(
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="top" container={containerElement ?? undefined}>
-                  Seek Forward 10s (→)
+                  <ShortcutHint label="Seek Forward 10s" keys={["→"]} />
                 </TooltipContent>
               </Tooltip>
 
@@ -276,7 +277,10 @@ export const VideoControlsBar: React.FC<VideoControlsBarProps> = React.memo(
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="top" container={containerElement ?? undefined}>
-                    {isFullscreen ? "Exit Fullscreen (F)" : "Fullscreen (F)"}
+                    <ShortcutHint
+                      label={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
+                      keys={["F"]}
+                    />
                   </TooltipContent>
                 </Tooltip>
               )}

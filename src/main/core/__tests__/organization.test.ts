@@ -137,4 +137,26 @@ describe("planOrganization", () => {
     expect(plan[0].size).toBe(2000)
     expect(plan[0].mediaType).toBe("photo")
   })
+
+  it("keeps the name of a file that already sits at its planned target", () => {
+    const inPlace = {
+      ...createMockItem("item1", "2024-03-15T12:00:00.000Z", "photo.jpg"),
+      path: "D:\\Target\\2024\\03\\photo.jpg",
+    }
+    const incoming = createMockItem("item2", "2024-03-15T12:00:00.000Z", "photo.jpg")
+
+    const plan = planOrganization({
+      items: [inPlace, incoming],
+      destinationDir: "D:\\Target",
+      pattern: "YYYY/MM/",
+      existingFilePaths: new Set(["d:/target/2024/03/photo.jpg"]),
+    })
+
+    const inPlacePlan = plan.find((p) => p.mediaId === "item1")!
+    expect(inPlacePlan.targetPath).toBe("D:\\Target\\2024\\03\\photo.jpg")
+    expect(inPlacePlan.conflict).toBe(true)
+    // A different file with the same name must not take the occupied slot
+    const incomingPlan = plan.find((p) => p.mediaId === "item2")!
+    expect(incomingPlan.targetPath).toBe("D:\\Target\\2024\\03\\photo_1.jpg")
+  })
 })

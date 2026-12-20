@@ -33,11 +33,18 @@ export function registerIpcHandlers(window: BrowserWindow): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.SETTINGS_SAVE, async (_, settings) => {
+    const previousRoots = settingsService
+      .getSettings()
+      .folders.roots.filter((r) => r.enabled)
+      .map((r) => r.path)
     const res = await settingsService.saveSettings(settings)
     const enabledRoots = settings.folders.roots
       .filter((r: { enabled: boolean; path: string }) => r.enabled)
       .map((r: { enabled: boolean; path: string }) => r.path)
-    scannerService.watchFolders(window, enabledRoots)
+    // Re-arming the recursive watchers is costly; only do it when the watched roots changed
+    if (enabledRoots.join("\n") !== previousRoots.join("\n")) {
+      scannerService.watchFolders(window, enabledRoots)
+    }
     return res
   })
 
@@ -225,9 +232,7 @@ export function registerIpcHandlers(window: BrowserWindow): void {
 
   ipcMain.handle(IPC_CHANNELS.MEDIA_TRASH, async (_, paths: string[]) => {
     const result = await fileOpsService.trashFiles(paths, window)
-    const successful = result.ok
-      ? paths
-      : (result.error as unknown as { data?: { successfulPaths?: string[] } }).data?.successfulPaths ?? []
+    const successful = result.ok ? result.data.successfulPaths : []
     if (successful.length > 0) {
       await scannerService.notifyFilesDeleted(successful, window)
       storageService.invalidateCache()

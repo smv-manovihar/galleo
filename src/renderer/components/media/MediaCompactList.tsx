@@ -15,6 +15,7 @@ import {
 import { formatBytes } from "../../lib/format"
 import { getFileManagerName } from "../../lib/os"
 import { toMediaUrl } from "../../lib/media-preloader"
+import { useSessionStore } from "../../stores/session-store"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -38,6 +39,7 @@ export const MediaCompactList: React.FC<MediaCompactListProps> = ({
   onPreviewOpen,
   onReviewAction,
 }) => {
+  const decisions = useSessionStore((s) => s.decisions)
   const containerRef = useRef<HTMLDivElement>(null)
   const columns = 5
 
@@ -90,7 +92,12 @@ export const MediaCompactList: React.FC<MediaCompactListProps> = ({
                 transform: `translateY(${virtualRow.start}px)`,
               }}
             >
-              {rowItems.map((item) => {
+              {rowItems.map((storedItem) => {
+                const decision = decisions[storedItem.id]
+                const item =
+                  decision && decision !== storedItem.reviewState
+                    ? { ...storedItem, reviewState: decision }
+                    : storedItem
                 const isSelected = selectedIds.has(item.id)
                 const isVideo = item.mediaType === "video"
 
@@ -106,7 +113,7 @@ export const MediaCompactList: React.FC<MediaCompactListProps> = ({
                 return (
                   <div
                     key={item.id}
-                    className={`group flex cursor-pointer items-center justify-between rounded-lg border p-1.5 text-xs transition-all duration-150 ${getBgColor()}`}
+                    className={`group flex cursor-pointer items-center justify-between rounded-lg border p-1.5 text-xs transition duration-150 ${getBgColor()}`}
                     onClick={(e) => onSelectToggle(item.id, e)}
                     onDoubleClick={() => onPreviewOpen(item)}
                   >
@@ -131,6 +138,7 @@ export const MediaCompactList: React.FC<MediaCompactListProps> = ({
                           <img
                             src={toMediaUrl(item.thumbnailPath || item.path, isVideo ? undefined : 120)}
                             alt=""
+                            decoding="async"
                             style={
                               item.orientation
                                 ? { transform: `rotate(${item.orientation}deg)` }

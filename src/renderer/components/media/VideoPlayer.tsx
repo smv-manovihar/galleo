@@ -36,6 +36,8 @@ export interface VideoPlayerProps {
   onPlayStateChange?: (playing: boolean) => void
   /** Automatically start playback when mounted */
   autoPlay?: boolean
+  /** Seconds to seek to once the video's metadata loads (e.g. continuing from another player) */
+  startTime?: number
   /** Force the player container to fill its parent instead of sizing to the video's aspect ratio */
   fillContainer?: boolean
   /** Ref to the transform wrapper element for zoom/pan */
@@ -46,7 +48,7 @@ export interface VideoPlayerProps {
   onZoomIn?: () => void
   onZoomOut?: () => void
   onZoomReset?: () => void
-  onSetScale?: (scale: number) => void
+  onSetScale?: (scale: number, animated?: boolean) => void
   onRotateLeft?: () => void
   onRotateRight?: () => void
   onRotateReset?: () => void
@@ -58,6 +60,9 @@ export interface VideoPlayerProps {
 export interface VideoPlayerRef {
   requestFullscreen: () => Promise<void>
   pause?: () => void
+  play?: () => void
+  getCurrentTime?: () => number
+  seekTo?: (seconds: number) => void
 }
 
 const CONTAINER_STYLE: React.CSSProperties = { width: "100%", height: "100%" }
@@ -77,6 +82,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       externalFullscreen,
       onPlayStateChange,
       autoPlay = false,
+      startTime,
       fillContainer = false,
       transformRef,
       showZoomRotateControls = false,
@@ -142,6 +148,9 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
     const dragDistanceRef = useRef(0)
     const justDraggedRef = useRef(false)
 
+    // Pending animation frame for syncing the zoom scale into React state
+    const zoomStateFrameRef = useRef<number | null>(null)
+
     // Feedback accumulation refs
     const feedbackSeqRef = useRef(0)
     const seekAccumulatorRef = useRef(0)
@@ -150,18 +159,36 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
     // Synchronize external transformRef
     useImperativeHandle(transformRef, () => localTransformRef.current as HTMLDivElement)
 
+    // The transform is written straight to the DOM; React state (zoom readout, cursor) only needs
+    // to catch up once per frame, not on every wheel event.
+    const scheduleZoomStateSync = useCallback(() => {
+      if (zoomStateFrameRef.current !== null) return
+      zoomStateFrameRef.current = requestAnimationFrame(() => {
+        zoomStateFrameRef.current = null
+        setInternalZoomScale(scaleRef.current)
+      })
+    }, [])
+
+    useEffect(() => {
+      return () => {
+        if (zoomStateFrameRef.current !== null) {
+          cancelAnimationFrame(zoomStateFrameRef.current)
+        }
+      }
+    }, [])
+
     // Sync external scale listener if provided
     useEffect(() => {
       if (registerScaleListenerProp) {
         return registerScaleListenerProp((s) => {
           scaleRef.current = s
-          setInternalZoomScale(s)
+          scheduleZoomStateSync()
           if (s === 1) {
             positionRef.current = { x: 0, y: 0 }
           }
         })
       }
-    }, [registerScaleListenerProp])
+    }, [registerScaleListenerProp, scheduleZoomStateSync])
 
     // Update Direct DOM Transform for zoom/pan
     const updateTransform = useCallback((animated = false) => {
@@ -200,6 +227,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       rotation,
       isPlaying,
       isFullscreen,
+      showControls,
     })
 
     stateRef.current = {
@@ -210,6 +238,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       rotation,
       isPlaying,
       isFullscreen,
+      showControls,
     }
     onPlayStateChangeRef.current = onPlayStateChange
     onRotationChangeRef.current = onRotationChange
@@ -353,6 +382,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
     }, [])
 
     const isHoveringControlsRef = useRef(false)
+    const lastPointerActivityRef = useRef(0)
 
     // 6. Auto-hide timer for controls
     const resetHideTimer = useCallback(() => {
@@ -372,6 +402,15 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
         }, 2500)
       }
     }, [])
+
+    // Pointer moves arrive at display rate; while the controls are already shown,
+    // re-arming the hide timer every 150 ms is enough
+    const handlePointerActivity = useCallback(() => {
+      const now = performance.now()
+      if (stateRef.current.showControls && now - lastPointerActivityRef.current < 150) return
+      lastPointerActivityRef.current = now
+      resetHideTimer()
+    }, [resetHideTimer])
 
     const handleControlsMouseEnter = useCallback(() => {
       isHoveringControlsRef.current = true
@@ -431,6 +470,15 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
         pause: () => {
           if (videoRef.current) {
             videoRef.current.pause()
+          }
+        },
+        play: () => {
+          videoRef.current?.play().catch(() => {})
+        },
+        getCurrentTime: () => videoRef.current?.currentTime ?? 0,
+        seekTo: (seconds: number) => {
+          if (videoRef.current) {
+            videoRef.current.currentTime = seconds
           }
         },
       }),
@@ -537,16 +585,16 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
     const setZoomScaleValue = useCallback(
       (newScale: number, animated = true) => {
         scaleRef.current = newScale
-        setInternalZoomScale(newScale)
         if (newScale === 1) {
           positionRef.current = { x: 0, y: 0 }
         }
         if (onSetScaleProp) {
-          onSetScaleProp(newScale)
+          onSetScaleProp(newScale, animated)
         }
         updateTransform(animated)
+        scheduleZoomStateSync()
       },
-      [onSetScaleProp, updateTransform]
+      [onSetScaleProp, updateTransform, scheduleZoomStateSync]
     )
 
     const zoomIn = useCallback(() => {
@@ -737,11 +785,14 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
           return
         }
 
-        const zoomStep = 0.1
-        let newScale = scaleRef.current + (e.deltaY < 0 ? zoomStep : -zoomStep)
-        newScale = Math.round(newScale * 10) / 10
+        // Proportional to the actual wheel travel (a mouse notch is ~100px, trackpads send many
+        // small deltas), applied instantly: a CSS transition restarted on every wheel event
+        // makes the zoom trail behind the input.
+        const factor = Math.exp(-e.deltaY * 0.0015)
+        let newScale = Math.round(scaleRef.current * factor * 100) / 100
         newScale = Math.max(1, Math.min(6, newScale))
-        setZoomScaleValue(newScale, true)
+        if (newScale === scaleRef.current) return
+        setZoomScaleValue(newScale, false)
       },
       [setZoomScaleValue]
     )
@@ -826,7 +877,11 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       }
       updateTransform(false)
       notifyTimeSubscribers(0, 0)
-      onPlayStateChangeRef.current?.(false)
+      // Only a video that was playing has stopped. Reporting "paused" on first mount would make a
+      // parent that drives autoPlay from this callback switch autoplay off before playback starts.
+      if (stateRef.current.isPlaying) {
+        onPlayStateChangeRef.current?.(false)
+      }
     }, [src, notifyTimeSubscribers, updateTransform])
 
     // Synchronize playbackRate if video element changes rate externally
@@ -906,27 +961,23 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
           return
         }
 
-        // Playback Speed: Shift + ArrowRight / Shift + ArrowLeft
-        if (e.shiftKey && e.key === "ArrowRight") {
+        // Playback Speed: Shift + > / Shift + < (the "." and "," keys; e.code covers non-US layouts)
+        if (e.key === ">" || (e.shiftKey && e.code === "Period")) {
           e.preventDefault()
           increaseSpeed()
           return
         }
-        if (e.shiftKey && e.key === "ArrowLeft") {
+        if (e.key === "<" || (e.shiftKey && e.code === "Comma")) {
           e.preventDefault()
           decreaseSpeed()
           return
         }
 
-        // Orientation / Rotate: Ctrl + ArrowLeft / Ctrl + ArrowRight
-        if ((e.ctrlKey || e.metaKey) && e.key === "ArrowLeft") {
+        // Orientation / Rotate: R = right 90°, Shift + R = left 90°
+        if (key === "r" && !e.ctrlKey && !e.metaKey && !e.altKey) {
           e.preventDefault()
-          rotateLeft()
-          return
-        }
-        if ((e.ctrlKey || e.metaKey) && e.key === "ArrowRight") {
-          e.preventDefault()
-          rotateRight()
+          if (e.shiftKey) rotateLeft()
+          else rotateRight()
           return
         }
 
@@ -944,8 +995,10 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
           return
         }
 
-        // Seek ±5s & Volume
-        if (!e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+        // Seek ±5s & Volume — only while the player has focus; otherwise the arrow keys belong to
+        // the surrounding view (e.g. previous / next item in the preview)
+        const isPlayerFocused = containerRef.current?.contains(document.activeElement) ?? false
+        if (isPlayerFocused && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
           if (e.key === "ArrowLeft") {
             e.preventDefault()
             if (videoRef.current) {
@@ -1009,9 +1062,6 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
         className={`group/video relative flex h-full w-full items-center justify-center overflow-hidden bg-black outline-hidden touch-manipulation select-none ${
           showControls ? "" : "cursor-none"
         } ${className}`}
-        onMouseMove={() => {
-          resetHideTimer()
-        }}
         onMouseLeave={() => {
           if (!isHoveringControlsRef.current && isPlaying) {
             setShowControls(false)
@@ -1027,7 +1077,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
         }}
         onPointerMove={(e) => {
           handlePointerMove(e)
-          resetHideTimer()
+          handlePointerActivity()
         }}
         onPointerUp={(e) => {
           handlePointerUp(e)
@@ -1039,7 +1089,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       >
         <div
           ref={localTransformRef}
-          className="pointer-events-none flex h-full w-full items-center justify-center"
+          className="pointer-events-none flex h-full w-full items-center justify-center will-change-transform"
         >
           <div
             style={containerBoxStyle}
@@ -1070,7 +1120,12 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
                 if (vW && vH) {
                   setVideoDimensions({ width: vW, height: vH })
                 }
-                notifyTimeSubscribers(0, dur)
+                const resumeAt =
+                  startTime && startTime > 0 && startTime < dur ? startTime : 0
+                if (resumeAt > 0 && videoRef.current) {
+                  videoRef.current.currentTime = resumeAt
+                }
+                notifyTimeSubscribers(resumeAt, dur)
               }}
               onPlay={() => {
                 setIsPlaying(true)

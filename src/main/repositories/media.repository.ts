@@ -6,7 +6,10 @@ import type {
 } from "../../shared/types/media"
 import type { LibraryFolderItem } from "../../shared/types/ipc"
 import { initDatabase } from "../infrastructure/database"
-import { purgeMediaThumbnailFiles } from "../infrastructure/image-processor"
+import {
+  purgeMediaThumbnailFiles,
+  resolveThumbnailPath,
+} from "../infrastructure/image-processor"
 
 export class MediaRepository {
   private getDb(): Database {
@@ -51,7 +54,7 @@ export class MediaRepository {
       hash: row.hash ?? undefined,
       exactHash: row.exact_hash ?? undefined,
       duration: row.duration ?? undefined,
-      thumbnailPath: row.thumbnail_path ?? undefined,
+      thumbnailPath: resolveThumbnailPath(row.thumbnail_path),
       dateModified: row.date_modified ?? undefined,
       quality,
       duplicateGroupId: row.duplicate_group_id ?? undefined,

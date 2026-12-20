@@ -4,7 +4,7 @@ import type { VideoPlayerRef } from "../media/VideoPlayer"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Bookmark, Trash2, Maximize } from "lucide-react"
+import { Bookmark, Trash2, Maximize2 } from "lucide-react"
 import {
   Tooltip,
   TooltipTrigger,
@@ -75,7 +75,13 @@ const MediaCullingCardInner: React.FC<MediaCullingCardInnerProps> = React.memo(
               <img
                 src={safeSrc}
                 alt={item.name}
+                decoding="async"
                 onError={(e) => {
+                  // An <img> cannot render a video file, so only photos fall back to the original
+                  if (itemIsVideo) {
+                    e.currentTarget.hidden = true
+                    return
+                  }
                   if (item.path && e.currentTarget.src !== `media:///${item.path.replace(/\\/g, "/")}`) {
                     e.currentTarget.src = `media:///${item.path.replace(/\\/g, "/")}`
                   }
@@ -99,7 +105,7 @@ const MediaCullingCardInner: React.FC<MediaCullingCardInnerProps> = React.memo(
               {item.quality.isBlurry && (
                 <Badge
                   variant="outline"
-                  className="border-yellow-500/20 bg-yellow-500/10 text-xs text-yellow-500 backdrop-blur"
+                  className="border-yellow-500/20 bg-yellow-500/10 text-xs text-yellow-500"
                 >
                   Blurry
                 </Badge>
@@ -107,7 +113,7 @@ const MediaCullingCardInner: React.FC<MediaCullingCardInnerProps> = React.memo(
               {item.quality.isDark && (
                 <Badge
                   variant="outline"
-                  className="border-yellow-500/20 bg-yellow-500/10 text-xs text-yellow-500 backdrop-blur"
+                  className="border-yellow-500/20 bg-yellow-500/10 text-xs text-yellow-500"
                 >
                   Dark
                 </Badge>
@@ -128,10 +134,10 @@ const MediaCullingCardInner: React.FC<MediaCullingCardInnerProps> = React.memo(
                       onFullscreen?.()
                     }}
                   >
-                    <Maximize className="h-4 w-4" />
+                    <Maximize2 className="h-4 w-4" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent side="bottom">Preview Details</TooltipContent>
+                <TooltipContent side="bottom">Expand</TooltipContent>
               </Tooltip>
             </div>
           )}
@@ -178,7 +184,7 @@ const MediaCullingCardInner: React.FC<MediaCullingCardInnerProps> = React.memo(
                   : "opacity-0"
               } ${
                 itemIsVideo
-                  ? "absolute inset-x-4 bottom-20 flex flex-col rounded-xl border border-white/10 bg-black/60 p-3 text-white backdrop-blur-md"
+                  ? "absolute inset-x-4 bottom-20 flex flex-col rounded-xl border border-white/10 bg-black/60 p-3 text-white"
                   : "absolute inset-x-0 bottom-0 flex flex-col bg-linear-to-t from-black/85 via-black/45 to-transparent p-4 pb-3 text-white"
               }`}
             >
@@ -499,21 +505,18 @@ export const MediaCullingCard: React.FC<MediaCullingCardProps> = ({
     const peekSize = 12
     const translateY = deckIndex * ((-cardHeight / 2) * SCALE_STEP - peekSize)
     const opacity = 1 - deckIndex * 0.35
-    let filter = "none"
-    if (deckIndex === 1) {
-      filter = "brightness(0.45) contrast(0.9) saturate(0.6)"
-    } else if (deckIndex === 2) {
-      filter = "brightness(0.3) contrast(0.8) saturate(0.4)"
-    }
     cardStyle = {
       transform: `translateY(${translateY}px) scale(${scale})`,
       transition:
-        "transform 400ms cubic-bezier(0.4, 0, 0.2, 1), opacity 400ms cubic-bezier(0.4, 0, 0.2, 1), filter 400ms cubic-bezier(0.4, 0, 0.2, 1)",
+        "transform 400ms cubic-bezier(0.4, 0, 0.2, 1), opacity 400ms cubic-bezier(0.4, 0, 0.2, 1)",
       pointerEvents: "none",
       opacity: opacity,
-      filter: filter,
     }
   }
+
+  // Cards behind the top one are dimmed with an overlay whose opacity animates on the compositor;
+  // animating a CSS filter instead re-rasterizes the whole card every frame
+  const dimOpacity = deckIndex === 1 ? 0.55 : deckIndex >= 2 ? 0.7 : 0
 
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
@@ -561,6 +564,10 @@ export const MediaCullingCard: React.FC<MediaCullingCardProps> = ({
         onPlayStateChange={onPlayStateChange}
         keepOverlayRef={keepOverlayRef}
         deleteOverlayRef={deleteOverlayRef}
+      />
+      <div
+        className="pointer-events-none absolute inset-0 z-40 rounded-2xl bg-black transition-opacity duration-400 ease-in-out"
+        style={{ opacity: dimOpacity }}
       />
     </div>
   )

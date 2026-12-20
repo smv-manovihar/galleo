@@ -15,6 +15,8 @@ export interface DuplicateAuditExactGroupCardProps {
   onContextMenu?: (item: MediaItem, e: React.MouseEvent) => void
   style?: React.CSSProperties
   index?: number
+  /** Virtualizer measurement callback, so rows use their real height instead of the estimate */
+  measureRef?: (element: HTMLElement | null) => void
 }
 
 const areEqual = (
@@ -45,6 +47,7 @@ export const DuplicateAuditExactGroupCard = React.memo<DuplicateAuditExactGroupC
     onContextMenu,
     style,
     index,
+    measureRef,
   }) => {
     let reclaimSize = 0
     for (let i = 0; i < group.deletes.length; i++) {
@@ -59,7 +62,7 @@ export const DuplicateAuditExactGroupCard = React.memo<DuplicateAuditExactGroupC
     )
 
     return (
-      <div data-index={index} style={style} className="w-full">
+      <div ref={measureRef} data-index={index} style={style} className="w-full">
         <div
           style={{ contain: "layout paint" }}
           className="overflow-hidden rounded-lg border border-border/80 bg-card text-xs shadow-2xs transition-shadow hover:shadow-xs"

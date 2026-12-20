@@ -24,6 +24,9 @@ export function initDatabase(): Database.Database {
   db.pragma("journal_mode = WAL")
   db.pragma("foreign_keys = ON")
   db.pragma("synchronous = NORMAL")
+  // Whole-library reads scan every row; a 64 MB page cache and in-memory temp sorts keep them off disk
+  db.pragma("cache_size = -65536")
+  db.pragma("temp_store = MEMORY")
 
   // Create Schema Tables
   db.exec(`

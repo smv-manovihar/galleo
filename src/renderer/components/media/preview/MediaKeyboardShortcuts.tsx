@@ -73,7 +73,7 @@ export const MediaKeyboardShortcuts: React.FC<MediaKeyboardShortcutsProps> = Rea
                   </kbd>
                 </div>
                 <div className="flex items-center justify-between py-1.5">
-                  <span className="text-muted-foreground">Seek ±5s</span>
+                  <span className="text-muted-foreground">Seek ±5s · video focused</span>
                   <div className="flex gap-1">
                     <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
                       ←
@@ -84,7 +84,7 @@ export const MediaKeyboardShortcuts: React.FC<MediaKeyboardShortcutsProps> = Rea
                   </div>
                 </div>
                 <div className="flex items-center justify-between py-1.5">
-                  <span className="text-muted-foreground">Volume Up / Down</span>
+                  <span className="text-muted-foreground">Volume · video focused</span>
                   <div className="flex gap-1">
                     <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
                       ↑
@@ -108,10 +108,10 @@ export const MediaKeyboardShortcuts: React.FC<MediaKeyboardShortcutsProps> = Rea
                     </kbd>
                     <span className="text-muted-foreground">+</span>
                     <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
-                      ←
+                      {"<"}
                     </kbd>
                     <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
-                      →
+                      {">"}
                     </kbd>
                   </div>
                 </div>
@@ -119,14 +119,11 @@ export const MediaKeyboardShortcuts: React.FC<MediaKeyboardShortcutsProps> = Rea
                   <span className="text-muted-foreground">Rotate Video</span>
                   <div className="flex gap-1">
                     <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
-                      Ctrl
+                      R
                     </kbd>
-                    <span className="text-muted-foreground">+</span>
+                    <span className="text-muted-foreground">/</span>
                     <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
-                      ←
-                    </kbd>
-                    <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
-                      →
+                      Shift+R
                     </kbd>
                   </div>
                 </div>
@@ -145,14 +142,11 @@ export const MediaKeyboardShortcuts: React.FC<MediaKeyboardShortcutsProps> = Rea
                   <span className="text-muted-foreground">Rotate Image</span>
                   <div className="flex gap-1">
                     <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
-                      Ctrl
+                      R
                     </kbd>
-                    <span className="text-muted-foreground">+</span>
+                    <span className="text-muted-foreground">/</span>
                     <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
-                      ←
-                    </kbd>
-                    <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
-                      →
+                      Shift+R
                     </kbd>
                   </div>
                 </div>
@@ -177,16 +171,12 @@ export const MediaKeyboardShortcuts: React.FC<MediaKeyboardShortcutsProps> = Rea
                   <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-foreground">
                     D
                   </kbd>
-                  {!isVideo && (
-                    <>
-                      <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-muted-foreground">
-                        ←
-                      </kbd>
-                      <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-muted-foreground">
-                        →
-                      </kbd>
-                    </>
-                  )}
+                  <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-muted-foreground">
+                    ←
+                  </kbd>
+                  <kbd className="rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-2xs font-bold text-muted-foreground">
+                    →
+                  </kbd>
                 </div>
               </div>
             )}

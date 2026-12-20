@@ -270,4 +270,46 @@ describe("findDuplicates", () => {
     expect(groups.length).toBe(1)
     expect(groups[0].items.length).toBe(2)
   })
+
+  it("finds the same photo groups with the segment index as a full pairwise scan", async () => {
+    // Deterministic PRNG so the fixture is stable
+    let seed = 12345
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff
+      return seed / 0x7fffffff
+    }
+    const randomHash = () =>
+      Array.from({ length: 64 }, () => Math.floor(rand() * 16).toString(16)).join("")
+    const flipBits = (hash: string, bits: number) => {
+      const nibbles = hash.split("").map((c) => parseInt(c, 16))
+      for (let b = 0; b < bits; b++) {
+        const bit = Math.floor(rand() * 256)
+        nibbles[bit >> 2] ^= 1 << (bit & 3)
+      }
+      return nibbles.map((v) => v.toString(16)).join("")
+    }
+
+    const photos: MediaItem[] = []
+    for (let i = 0; i < 150; i++) {
+      const base = randomHash()
+      photos.push(createMockItem(`p${i}`, base, Math.floor(rand() * 100)))
+      const variants = Math.floor(rand() * 3)
+      for (let v = 0; v < variants; v++) {
+        photos.push(
+          createMockItem(`p${i}_v${v}`, flipBits(base, Math.floor(rand() * 24)), Math.floor(rand() * 100))
+        )
+      }
+    }
+
+    // Single-frame (64-nibble) video hashes use identical distance rules but always take the
+    // full pairwise scan, so they serve as the reference result.
+    const reference = photos.map((p) => ({ ...p, mediaType: "video" as const }))
+    const toSets = (groups: Awaited<ReturnType<typeof findDuplicates>>) =>
+      groups.map((g) => g.items.map((i) => i.id).sort().join(",")).sort()
+
+    const indexed = await findDuplicates(photos, 18)
+    const brute = await findDuplicates(reference, 18)
+    expect(indexed.length).toBeGreaterThan(0)
+    expect(toSets(indexed)).toEqual(toSets(brute))
+  })
 })

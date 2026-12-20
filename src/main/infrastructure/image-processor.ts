@@ -1,10 +1,11 @@
-import sharp, { type Sharp } from "sharp"
+import sharp, { type Sharp, type SharpOptions } from "sharp"
 import fs from "fs/promises"
 import path from "path"
 import { type Result, fail, ok } from "../../shared/types/results"
 import { bmvbhash } from "blockhash-core"
 import { getThumbnailCacheDir, getVideoFrameCacheDir } from "./app-paths"
 import { initDatabase } from "./database"
+import { decodeHeif, isHeifPath } from "./heif-decoder"
 
 export { getThumbnailCacheDir } from "./app-paths"
 
@@ -20,6 +21,22 @@ sharp.cache(false)
 sharp.concurrency(2)
 
 let thumbnailCacheDir: string | null = null
+
+/**
+ * Opens a photo for a sharp pipeline. HEIC/HEIF is decoded to RGBA off-thread (libvips can't decode HEVC);
+ * if that fails, sharp gets the file and reports its own error.
+ */
+export async function openImage(imagePath: string, options?: SharpOptions): Promise<Sharp> {
+  if (isHeifPath(imagePath)) {
+    try {
+      const { width, height, data } = await decodeHeif(imagePath)
+      return sharp(data, { raw: { width, height, channels: 4 } })
+    } catch {
+      // fall through to sharp
+    }
+  }
+  return sharp(imagePath, options)
+}
 
 /**
  * Thumbnails are always generated into the thumbnail cache directory, but rows store absolute
@@ -439,14 +456,15 @@ async function computeBlurScore(image: Sharp): Promise<number> {
 
 /**
  * Generates a 16x16 (256-bit) perceptual hash using blockhash-core.
- * Decodes straight from the file with shrink-on-load: stored hashes must stay bit-identical
- * across versions, and deriving them from an intermediate downscale shifts them by up to ~24 bits.
+ * Takes the full-resolution source (decoded straight from the file with shrink-on-load): stored hashes
+ * must stay bit-identical across versions, and deriving them from an intermediate downscale shifts them
+ * by up to ~24 bits.
  */
-async function computePerceptualHash(imagePath: string): Promise<string> {
+async function computePerceptualHash(source: Sharp): Promise<string> {
   try {
     // blockhash-core expects raw RGBA data (4 channels)
     const size = 16
-    const { data, info } = await sharp(imagePath, { failOn: "none", sequentialRead: true })
+    const { data, info } = await source
       .rotate()
       .resize(size, size, { fit: "fill", fastShrinkOnLoad: true })
       .ensureAlpha()
@@ -481,10 +499,12 @@ export async function analyzeImage(
   imagePath: string
 ): Promise<Result<ImageAnalysisResult>> {
   try {
-    const { data, info } = await sharp(imagePath, {
+    const source = await openImage(imagePath, {
       failOn: "none",
       sequentialRead: true,
     })
+    const { data, info } = await source
+      .clone()
       .rotate()
       .resize(ANALYSIS_SOURCE_SIZE, ANALYSIS_SOURCE_SIZE, {
         fit: "outside",
@@ -502,7 +522,7 @@ export async function analyzeImage(
       computeBrightnessMetrics(img),
       computeBlurScore(img),
     ])
-    const hash = await computePerceptualHash(imagePath)
+    const hash = await computePerceptualHash(source)
 
     return ok({
       blurScore,

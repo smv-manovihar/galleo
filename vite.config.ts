@@ -33,10 +33,12 @@ export default defineConfig({
               input: {
                 index: "src/main/index.ts",
                 "ai-worker": "src/main/workers/ai-worker.ts",
+                "heif-worker": "src/main/workers/heif-worker.ts",
               },
               external: [
                 "better-sqlite3",
                 "sharp",
+                "heic-decode",
                 "ffmpeg-static",
                 "ffprobe-static",
                 "trash",

@@ -9,6 +9,8 @@ import { app, BrowserWindow, protocol, nativeTheme } from "electron"
 import { registerIpcHandlers } from "./ipc-router"
 import { initDatabase, closeDatabase } from "./infrastructure/database"
 import { createLimiter } from "./infrastructure/concurrency"
+import { isHeifPath } from "./infrastructure/heif-decoder"
+import { openImage } from "./infrastructure/image-processor"
 import { SettingsRepository } from "./repositories/settings.repository"
 
 // Register custom media protocol to load local files safely in Electron
@@ -173,10 +175,11 @@ async function getMediaFileStat(filePath: string): Promise<CachedMediaStat | nul
   }
 }
 
-import sharp from "sharp"
-
 const thumbMemCache = new Map<string, Buffer>()
 const MAX_THUMB_MEM_CACHE = 1500
+// Full-size HEIC previews are a few MB each; keep just enough for the open preview and its neighbours
+const heifPreviewCache = new Map<string, Buffer>()
+const MAX_HEIF_PREVIEW_CACHE = 6
 // Grid scrolling (and items streaming in during a scan) can request hundreds of thumbnails at once.
 // Each decode of a full-size photo costs tens of MB, so only a few run at a time.
 const runThumbDecode = createLimiter(3)
@@ -234,37 +237,46 @@ app.whenReady().then(() => {
       const widthParam = url.searchParams.get("w")
       const targetWidth = widthParam ? parseInt(widthParam, 10) : 0
 
-      if (
+      const isThumbRequest =
         targetWidth > 0 &&
         targetWidth <= 1200 &&
         mimeType.startsWith("image/") &&
         mimeType !== "image/svg+xml" &&
         mimeType !== "image/gif"
-      ) {
-        const thumbKey = `${resolvedPath}#w=${targetWidth}#${mediaStat.etag}`
-        const cachedThumb = thumbMemCache.get(thumbKey)
+      // Chromium can't render HEIC, so full-size requests are transcoded to JPEG
+      const isHeifPreview = !isThumbRequest && isHeifPath(resolvedPath)
+
+      if (isThumbRequest || isHeifPreview) {
+        const cache = isThumbRequest ? thumbMemCache : heifPreviewCache
+        const maxCacheSize = isThumbRequest ? MAX_THUMB_MEM_CACHE : MAX_HEIF_PREVIEW_CACHE
+        const variant = isThumbRequest ? `w${targetWidth}` : "full"
+        const headers = {
+          "Content-Type": isThumbRequest ? "image/webp" : "image/jpeg",
+          "ETag": `${etag}-${variant}`,
+          "Cache-Control": "public, max-age=31536000, immutable",
+        }
+        const thumbKey = `${resolvedPath}#${variant}#${mediaStat.etag}`
+        const cachedThumb = cache.get(thumbKey)
         if (cachedThumb) {
           // Re-insert so eviction drops the least recently shown thumbnail, not the oldest generated
-          thumbMemCache.delete(thumbKey)
-          thumbMemCache.set(thumbKey, cachedThumb)
-          return new Response(new Uint8Array(cachedThumb), {
-            status: 200,
-            headers: {
-              "Content-Type": "image/webp",
-              "ETag": `${etag}-w${targetWidth}`,
-              "Cache-Control": "public, max-age=31536000, immutable",
-            },
-          })
+          cache.delete(thumbKey)
+          cache.set(thumbKey, cachedThumb)
+          return new Response(new Uint8Array(cachedThumb), { status: 200, headers })
         }
 
         try {
-          const thumbBuf = await runThumbDecode(() => {
+          const thumbBuf = await runThumbDecode(async () => {
             // The image may have scrolled out of view while this request waited for a slot
             if (request.signal?.aborted) {
-              return Promise.reject(new Error("Request aborted"))
+              throw new Error("Request aborted")
             }
-            return sharp(resolvedPath, { failOn: "none", sequentialRead: true })
-              .rotate()
+            const image = (
+              await openImage(resolvedPath, { failOn: "none", sequentialRead: true })
+            ).rotate()
+            if (!isThumbRequest) {
+              return image.jpeg({ quality: 90 }).toBuffer()
+            }
+            return image
               .resize({
                 width: targetWidth,
                 height: targetWidth,
@@ -275,20 +287,13 @@ app.whenReady().then(() => {
               .toBuffer()
           })
 
-          if (thumbMemCache.size >= MAX_THUMB_MEM_CACHE) {
-            const oldest = thumbMemCache.keys().next().value
-            if (oldest) thumbMemCache.delete(oldest)
+          if (cache.size >= maxCacheSize) {
+            const oldest = cache.keys().next().value
+            if (oldest) cache.delete(oldest)
           }
-          thumbMemCache.set(thumbKey, thumbBuf)
+          cache.set(thumbKey, thumbBuf)
 
-          return new Response(new Uint8Array(thumbBuf), {
-            status: 200,
-            headers: {
-              "Content-Type": "image/webp",
-              "ETag": `${etag}-w${targetWidth}`,
-              "Cache-Control": "public, max-age=31536000, immutable",
-            },
-          })
+          return new Response(new Uint8Array(thumbBuf), { status: 200, headers })
         } catch {
           if (request.signal?.aborted) {
             return new Response(null, { status: 499 })

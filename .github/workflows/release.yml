@@ -91,7 +91,8 @@ jobs:
       matrix:
         platform:
           - { name: Windows, os: windows-2022 }
-          - { name: macOS, os: macos-14 }
+          # macos-14 was retired by GitHub on 2026-11-02
+          - { name: macOS, os: macos-15 }
           - { name: Linux, os: ubuntu-22.04 }
 
     steps:

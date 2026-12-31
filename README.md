@@ -49,7 +49,9 @@ Get the latest release for your operating system directly from **[GitHub Release
 
 ## Upgrading
 
-The first start after upgrading from 1.4.1 or earlier rewrites how file paths are stored. Galleo first copies your database to `galleo.db.before-v8.bak` in its data folder (`%APPDATA%\galleo` on Windows). If the copy cannot be made, for example on a full disk, the rewrite waits until a later start. The backup is never deleted automatically.
+The first start after upgrading from 1.4.1 or earlier rewrites how file paths are stored. Galleo first copies your database to `galleo.db.before-v8.bak` in its data folder (`%APPDATA%\galleo` on Windows). If the copy cannot be made, for example on a full disk, the rewrite waits until a later start. The backup is never deleted automatically. Once your library looks right, you can delete it.
+
+On Windows, the setup wizard asks where to install Galleo, so it can go on another drive. Updates started inside the app skip the wizard: they install into the same folder and open Galleo again.
 
 ---
 

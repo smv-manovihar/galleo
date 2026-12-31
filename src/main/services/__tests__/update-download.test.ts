@@ -15,6 +15,7 @@ vi.mock("../../infrastructure/app-paths", () => ({
   getUpdatesDir: () => state.dir,
 }))
 
+import { spawn } from "child_process"
 import { app } from "electron"
 import { UpdateService, isTrustedUpdateUrl } from "../update.service"
 import { makeTempDir } from "../../testing/temp-library"
@@ -67,6 +68,13 @@ describe("update download", () => {
     expect(result.ok).toBe(true)
     expect(fs.readFileSync(path.join(state.dir, NAME), "utf-8")).toBe(CONTENT)
     expect((await service.installUpdate()).ok).toBe(true)
+    // On Windows the installer runs without its wizard and opens the app again
+    if (process.platform === "win32") {
+      expect(vi.mocked(spawn).mock.calls[0].slice(0, 2)).toEqual([
+        path.join(state.dir, NAME),
+        ["/S", "--updated", "--force-run"],
+      ])
+    }
   })
 
   it("refuses to install a file that changed after download", async () => {

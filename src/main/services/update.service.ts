@@ -699,7 +699,8 @@ export class UpdateService {
 
     try {
       if (process.platform === "win32") {
-        const spawned = spawn(installerPath, [], {
+        // Updates in place without the wizard, then opens the new version
+        const spawned = spawn(installerPath, ["/S", "--updated", "--force-run"], {
           detached: true,
           stdio: "ignore",
         })

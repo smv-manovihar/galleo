@@ -15,6 +15,28 @@
 
 # 2. Inject the Components selection page into the page flow
 !macro customPageAfterChangeDir
+  # Updating and uninstalling delete the whole install folder, so never install next to other
+  # files. The default check accepts any path with "Galleo" in it, like "D:\Galleo Photos".
+  Function useOwnFolder
+    Push $0
+    Push $1
+    ${IfNot} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      FindFirst $0 $1 "$INSTDIR\*.*"
+      ${DoWhile} $1 != ""
+        ${If} $1 != "."
+        ${AndIf} $1 != ".."
+          StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
+          ${ExitDo}
+        ${EndIf}
+        FindNext $0 $1
+      ${Loop}
+      FindClose $0
+    ${EndIf}
+    Pop $1
+    Pop $0
+  FunctionEnd
+
+  !define MUI_PAGE_CUSTOMFUNCTION_LEAVE useOwnFolder
   !define MUI_COMPONENTSPAGE_NODESC
   !insertmacro MUI_PAGE_COMPONENTS
 !macroend
@@ -27,14 +49,19 @@
   # after .onInit (where customInit runs) and is not yet available at compile time.
   SectionSetText 2 "Galleo Application (Required)"
   SectionSetFlags 2 17
+
+  # A process that sits in the install folder would stop customRemoveFiles from renaming it
+  SetOutPath $TEMP
 !macroend
 
 # 4. Create the shortcuts after files are successfully copied
 !macro customInstall
+  # In-app updates run silently and keep the shortcuts as the user left them
   # Create Desktop shortcut if checked
   SectionGetFlags ${SecDesktop} $R0
   IntOp $R0 $R0 & 1
   ${If} $R0 == 1
+  ${AndIfNot} ${isUpdated}
     CreateShortCut "$DESKTOP\Galleo.lnk" "$INSTDIR\Galleo.exe"
   ${EndIf}
 
@@ -42,12 +69,40 @@
   SectionGetFlags ${SecStartMenu} $R0
   IntOp $R0 $R0 & 1
   ${If} $R0 == 1
+  ${AndIfNot} ${isUpdated}
     CreateDirectory "$SMPROGRAMS\Galleo"
     CreateShortCut "$SMPROGRAMS\Galleo\Galleo.lnk" "$INSTDIR\Galleo.exe"
   ${EndIf}
 !macroend
 
-# 5. Clean up the shortcuts and application data properly during uninstallation
+# 5. Set the old version aside next to its folder. The default moves it into the temp folder, which
+# copies all of it to the system drive when Galleo is installed on another one.
+!macro customRemoveFiles
+  SetOutPath $TEMP
+  ${If} ${isUpdated}
+    RMDir /r "$INSTDIR.old"
+    ClearErrors
+    Rename "$INSTDIR" "$INSTDIR.old"
+    ${If} ${Errors}
+      # Something still uses the folder: move file by file, and put everything back if one is busy
+      CreateDirectory "$PLUGINSDIR\old-install"
+      Push ""
+      Call un.atomicRMDir
+      Pop $R0
+      ${If} $R0 != 0
+        Push ""
+        Call un.restoreFiles
+        Pop $R0
+        Abort `Can't replace "$INSTDIR".`
+      ${EndIf}
+    ${Else}
+      RMDir /r "$INSTDIR.old"
+    ${EndIf}
+  ${EndIf}
+  RMDir /r $INSTDIR
+!macroend
+
+# 6. Clean up the shortcuts and application data properly during uninstallation
 !macro customUnInstall
   # Only delete data if the user is actually uninstalling (not auto-updating)
   ${IfNot} ${isUpdated}

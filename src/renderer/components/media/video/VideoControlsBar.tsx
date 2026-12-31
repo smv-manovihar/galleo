@@ -10,6 +10,7 @@ import {
 import { Button } from "@/components/ui/button"
 import {
   Tooltip,
+  TooltipProvider,
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip"
@@ -114,180 +115,183 @@ export const VideoControlsBar: React.FC<VideoControlsBarProps> = React.memo(
         : "px-4 pb-3 pt-8 gap-2"
 
     return (
-      <div
-        className={`absolute right-0 bottom-0 left-0 z-30 transition-opacity duration-300 ${showControls ? "opacity-100" : "pointer-events-none opacity-0 invisible"}`}
-        onMouseEnter={onMouseEnterControls}
-        onMouseLeave={onMouseLeaveControls}
-        onClick={(e) => {
-          e.stopPropagation()
-          onUserInteraction?.()
-        }}
-        onPointerDown={(e) => {
-          e.stopPropagation()
-          onUserInteraction?.()
-        }}
-        onPointerUp={(e) => {
-          e.stopPropagation()
-          onUserInteraction?.()
-        }}
-        onPointerMove={(e) => {
-          e.stopPropagation()
-          onUserInteraction?.()
-        }}
-      >
-        {/* Gradient fade */}
-        <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/80 via-black/30 to-transparent" />
-
+      // These buttons sit so close together that the way to one tooltip runs over the next button,
+      // so a tooltip closes as soon as the pointer leaves its own button
+      <TooltipProvider delayDuration={400} disableHoverableContent>
         <div
-          className={`relative mx-auto flex w-full ${
-            isFullscreen ? "max-w-none" : "max-w-4xl"
-          } flex-col ${paddingClass}`}
+          className={`absolute right-0 bottom-0 left-0 z-30 transition-opacity duration-300 ${showControls ? "opacity-100" : "pointer-events-none opacity-0 invisible"}`}
+          onMouseEnter={onMouseEnterControls}
+          onMouseLeave={onMouseLeaveControls}
+          onClick={(e) => {
+            e.stopPropagation()
+            onUserInteraction?.()
+          }}
+          onPointerDown={(e) => {
+            e.stopPropagation()
+            onUserInteraction?.()
+          }}
+          onPointerUp={(e) => {
+            e.stopPropagation()
+            onUserInteraction?.()
+          }}
+          // Moves must reach the document: an open tooltip listens there to learn that the pointer
+          // has left it, and blocks every other tooltip until then
+          onPointerMove={() => onUserInteraction?.()}
         >
-          {/* Scrubber */}
-          <VideoScrubber
-            src={src}
-            poster={poster}
-            initialDuration={initialDuration}
-            subscribeTimeUpdate={subscribeTimeUpdate}
-            onSeek={onSeek}
-          />
+          {/* Gradient fade */}
+          <div className="pointer-events-none absolute inset-0 bg-linear-to-t from-black/80 via-black/30 to-transparent" />
 
-          {/* Bottom controls row */}
-          <div className="flex items-center justify-between">
-            <div className={`flex items-center ${rowGapClass}`}>
-              {/* Seek Backward 10s */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className={btnClass}
-                    onClick={onSeekBackward}
-                  >
-                    <RotateCcw className={iconClass} />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="top" container={containerElement ?? undefined}>
-                  <ShortcutHint label="Seek Back 10s" keys={["←"]} />
-                </TooltipContent>
-              </Tooltip>
+          <div
+            className={`relative mx-auto flex w-full ${
+              isFullscreen ? "max-w-none" : "max-w-4xl"
+            } flex-col ${paddingClass}`}
+          >
+            {/* Scrubber */}
+            <VideoScrubber
+              src={src}
+              poster={poster}
+              initialDuration={initialDuration}
+              subscribeTimeUpdate={subscribeTimeUpdate}
+              onSeek={onSeek}
+            />
 
-              {/* Play/Pause */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className={btnClass}
-                    onClick={onTogglePlay}
-                  >
-                    {isPlaying ? (
-                      <Pause className={playIconClass} />
-                    ) : (
-                      <Play
-                        className={`${playIconClass} ${playIconMargin}`}
-                      />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="top" container={containerElement ?? undefined}>
-                  <ShortcutHint label={isPlaying ? "Pause" : "Play"} keys={["Space"]} />
-                </TooltipContent>
-              </Tooltip>
-
-              {/* Seek Forward 10s */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className={btnClass}
-                    onClick={onSeekForward}
-                  >
-                    <RotateCw className={iconClass} />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent side="top" container={containerElement ?? undefined}>
-                  <ShortcutHint label="Seek Forward 10s" keys={["→"]} />
-                </TooltipContent>
-              </Tooltip>
-
-              {/* Volume */}
-              <VideoVolumeControl
-                volume={volume}
-                isMuted={isMuted}
-                isNarrow={isNarrow}
-                btnClass={btnClass}
-                iconClass={iconClass}
-                containerElement={containerElement}
-                onVolumeChange={onVolumeChange}
-                onToggleMute={onToggleMute}
-              />
-
-              {/* Time */}
-              <VideoTimeDisplay
-                initialDuration={initialDuration}
-                subscribeTimeUpdate={subscribeTimeUpdate}
-              />
-            </div>
-
-            {/* Right side controls: Speed + Zoom/Rotate (Fullscreen only) + Fullscreen */}
-            <div className={`flex items-center ${rightGapClass}`}>
-              {/* Playback speed */}
-              <VideoSpeedMenu
-                playbackRate={playbackRate}
-                containerElement={containerElement}
-                onChangePlaybackRate={onChangePlaybackRate}
-              />
-
-              {/* Fullscreen or Force Enabled Zoom & Orientation Menu */}
-              {(isFullscreen || showZoomRotateControls) && (
-                <VideoZoomRotateMenu
-                  containerElement={containerElement}
-                  btnClass={btnClass}
-                  iconClass={iconClass}
-                  scale={zoomScale}
-                  rotation={rotation}
-                  onZoomIn={onZoomIn}
-                  onZoomOut={onZoomOut}
-                  onZoomReset={onZoomReset}
-                  onSetScale={onSetScale}
-                  onRotateLeft={onRotateLeft}
-                  onRotateRight={onRotateRight}
-                  onRotateReset={onRotateReset}
-                />
-              )}
-
-              {/* Fullscreen */}
-              {!hideFullscreen && (
+            {/* Bottom controls row */}
+            <div className="flex items-center justify-between">
+              <div className={`flex items-center ${rowGapClass}`}>
+                {/* Seek Backward 10s */}
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button
                       variant="ghost"
                       size="icon"
                       className={btnClass}
-                      onClick={onToggleFullscreen}
-                      tabIndex={-1}
+                      onClick={onSeekBackward}
                     >
-                      {isFullscreen ? (
-                        <Minimize className={iconClass} />
+                      <RotateCcw className={iconClass} />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" container={containerElement ?? undefined}>
+                    <ShortcutHint label="Seek Back 10s" keys={["←"]} />
+                  </TooltipContent>
+                </Tooltip>
+
+                {/* Play/Pause */}
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className={btnClass}
+                      onClick={onTogglePlay}
+                    >
+                      {isPlaying ? (
+                        <Pause className={playIconClass} />
                       ) : (
-                        <Maximize className={iconClass} />
+                        <Play
+                          className={`${playIconClass} ${playIconMargin}`}
+                        />
                       )}
                     </Button>
                   </TooltipTrigger>
                   <TooltipContent side="top" container={containerElement ?? undefined}>
-                    <ShortcutHint
-                      label={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
-                      keys={["F"]}
-                    />
+                    <ShortcutHint label={isPlaying ? "Pause" : "Play"} keys={["Space"]} />
                   </TooltipContent>
                 </Tooltip>
-              )}
+
+                {/* Seek Forward 10s */}
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      className={btnClass}
+                      onClick={onSeekForward}
+                    >
+                      <RotateCw className={iconClass} />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent side="top" container={containerElement ?? undefined}>
+                    <ShortcutHint label="Seek Forward 10s" keys={["→"]} />
+                  </TooltipContent>
+                </Tooltip>
+
+                {/* Volume */}
+                <VideoVolumeControl
+                  volume={volume}
+                  isMuted={isMuted}
+                  isNarrow={isNarrow}
+                  btnClass={btnClass}
+                  iconClass={iconClass}
+                  containerElement={containerElement}
+                  onVolumeChange={onVolumeChange}
+                  onToggleMute={onToggleMute}
+                />
+
+                {/* Time */}
+                <VideoTimeDisplay
+                  initialDuration={initialDuration}
+                  subscribeTimeUpdate={subscribeTimeUpdate}
+                />
+              </div>
+
+              {/* Right side controls: Speed + Zoom/Rotate (Fullscreen only) + Fullscreen */}
+              <div className={`flex items-center ${rightGapClass}`}>
+                {/* Playback speed */}
+                <VideoSpeedMenu
+                  playbackRate={playbackRate}
+                  containerElement={containerElement}
+                  onChangePlaybackRate={onChangePlaybackRate}
+                />
+
+                {/* Fullscreen or Force Enabled Zoom & Orientation Menu */}
+                {(isFullscreen || showZoomRotateControls) && (
+                  <VideoZoomRotateMenu
+                    containerElement={containerElement}
+                    btnClass={btnClass}
+                    iconClass={iconClass}
+                    scale={zoomScale}
+                    rotation={rotation}
+                    onZoomIn={onZoomIn}
+                    onZoomOut={onZoomOut}
+                    onZoomReset={onZoomReset}
+                    onSetScale={onSetScale}
+                    onRotateLeft={onRotateLeft}
+                    onRotateRight={onRotateRight}
+                    onRotateReset={onRotateReset}
+                  />
+                )}
+
+                {/* Fullscreen */}
+                {!hideFullscreen && (
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className={btnClass}
+                        onClick={onToggleFullscreen}
+                        tabIndex={-1}
+                      >
+                        {isFullscreen ? (
+                          <Minimize className={iconClass} />
+                        ) : (
+                          <Maximize className={iconClass} />
+                        )}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent side="top" container={containerElement ?? undefined}>
+                      <ShortcutHint
+                        label={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
+                        keys={["F"]}
+                      />
+                    </TooltipContent>
+                  </Tooltip>
+                )}
+              </div>
             </div>
           </div>
         </div>
-      </div>
+      </TooltipProvider>
     )
   }
 )

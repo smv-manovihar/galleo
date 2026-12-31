@@ -55,8 +55,8 @@ export interface VideoPlayerProps {
   onRotateRight?: () => void
   onRotateReset?: () => void
   registerScaleListener?: (listener: (scale: number) => void) => () => void
-  /** When true, disables the global window keydown listener (useful when embedded in cards) */
-  disableKeyboardShortcuts?: boolean
+  /** Leaves the arrow keys to the surrounding view, even while the player has focus */
+  disableArrowShortcuts?: boolean
 }
 
 export interface VideoPlayerRef {
@@ -65,6 +65,15 @@ export interface VideoPlayerRef {
   play?: () => void
   getCurrentTime?: () => number
   seekTo?: (seconds: number) => void
+}
+
+/** True while a dialog covers the player, e.g. the preview over the review card. The player's own menus don't count. */
+function isBehindDialog(player: HTMLElement | null): boolean {
+  if (!player) return false
+  const open = document.querySelectorAll(
+    '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]'
+  )
+  return [...open].some((dialog) => !dialog.contains(player) && !player.contains(dialog))
 }
 
 const CONTAINER_STYLE: React.CSSProperties = { width: "100%", height: "100%" }
@@ -88,7 +97,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       fillContainer = false,
       transformRef,
       showZoomRotateControls = false,
-      disableKeyboardShortcuts = false,
+      disableArrowShortcuts = false,
       onZoomIn: onZoomInProp,
       onZoomOut: onZoomOutProp,
       onZoomReset: onZoomResetProp,
@@ -941,9 +950,9 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
 
     // Stable global keydown listener (attached once)
     useEffect(() => {
-      if (disableKeyboardShortcuts) return
-
       const handleKeyDown = (e: KeyboardEvent) => {
+        if (isBehindDialog(containerRef.current)) return
+
         const target = e.target as HTMLElement | null
         if (
           target &&
@@ -993,12 +1002,14 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
         // Play / Pause: Space
         if (e.key === " " || key === "spacebar") {
           e.preventDefault()
-          togglePlay()
+          // Holding the key repeats it, which would flip between play and pause
+          if (!e.repeat) togglePlay()
           return
         }
 
         // Seek ±5s & Volume — only while the player has focus; otherwise the arrow keys belong to
         // the surrounding view (e.g. previous / next item in the preview)
+        if (disableArrowShortcuts) return
         const isPlayerFocused = containerRef.current?.contains(document.activeElement) ?? false
         if (isPlayerFocused && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
           if (e.key === "ArrowLeft") {
@@ -1037,7 +1048,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
       window.addEventListener("keydown", handleKeyDown)
       return () => window.removeEventListener("keydown", handleKeyDown)
     }, [
-      disableKeyboardShortcuts,
+      disableArrowShortcuts,
       toggleFullscreen,
       increaseSpeed,
       decreaseSpeed,

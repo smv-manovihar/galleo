@@ -1,7 +1,11 @@
 import { app, BrowserWindow, shell } from "electron"
 import { spawn } from "child_process"
 import fs from "fs/promises"
-import { createWriteStream, existsSync } from "fs"
+import { createReadStream, createWriteStream, existsSync } from "fs"
+import { createHash } from "crypto"
+import { Readable, Transform } from "stream"
+import { pipeline } from "stream/promises"
+import type { ReadableStream as WebReadableStream } from "stream/web"
 import path from "path"
 
 import { type Result, ok, fail } from "../../shared/types/results"
@@ -19,6 +23,30 @@ import { storageService } from "./storage.service"
 const GITHUB_RELEASES_URL =
   "https://api.github.com/repos/smv-manovihar/galleo/releases/latest"
 
+const RELEASE_DOWNLOAD_PREFIX = "/smv-manovihar/galleo/releases/download/"
+// Where GitHub redirects release asset downloads to
+const ASSET_CDN_HOSTS = ["objects.githubusercontent.com", "release-assets.githubusercontent.com"]
+const MAX_REDIRECTS = 5
+const DIGEST_SUFFIX = ".sha256"
+
+/** HTTPS only: this repository's release download on github.com, or GitHub's asset CDN. */
+export function isTrustedUpdateUrl(url: string): boolean {
+  try {
+    const { protocol, hostname, port, username, pathname } = new URL(url)
+    if (protocol !== "https:" || port || username) return false
+    if (hostname === "github.com") return pathname.startsWith(RELEASE_DOWNLOAD_PREFIX)
+    return ASSET_CDN_HOSTS.includes(hostname)
+  } catch {
+    return false
+  }
+}
+
+async function sha256OfFile(filePath: string): Promise<string> {
+  const hash = createHash("sha256")
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk as Buffer)
+  return hash.digest("hex")
+}
+
 const CACHE_TTL_MS = 60 * 60 * 1000 // 1 hour TTL
 
 interface UpdateCache {
@@ -30,6 +58,8 @@ interface UpdateCache {
 interface GitHubReleaseAsset {
   name: string
   browser_download_url: string
+  /** "sha256:<hex>", computed by GitHub when the asset is uploaded */
+  digest?: string
 }
 
 interface GitHubRelease {
@@ -323,6 +353,9 @@ export class UpdateService {
         } else {
           await fs.unlink(filePath).catch(() => {})
         }
+        if (!existsSync(filePath)) {
+          await fs.unlink(`${filePath}${DIGEST_SUFFIX}`).catch(() => {})
+        }
       }
 
       // Also clean up any legacy installer leftovers from temp directory
@@ -398,7 +431,8 @@ export class UpdateService {
         (e) =>
           e.isFile() &&
           /\.(exe|msi|dmg|pkg|appimage|deb|rpm|zip)$/i.test(e.name) &&
-          !/\.(tmp|crdownload|download|partial)$/i.test(e.name)
+          // Without its recorded digest an installer cannot be installed, so don't offer it
+          existsSync(path.join(updatesDir, `${e.name}${DIGEST_SUFFIX}`))
       )
 
       if (installerFiles.length === 0) {
@@ -487,110 +521,121 @@ export class UpdateService {
     }
   }
 
-  /**
-   * Downloads the release installer binary to the updates directory with live progress updates.
-   *
-   * @param {BrowserWindow} window The main Electron browser window for progress event delivery.
-   * @param {string} downloadUrl The direct asset download URL.
-   * @returns {Promise<Result<string>>} The absolute path to the downloaded installer.
-   */
-  public async downloadUpdate(
-    window: BrowserWindow,
-    downloadUrl: string
-  ): Promise<Result<string>> {
-    if (!downloadUrl || !/^https?:\/\//i.test(downloadUrl.trim())) {
-      return fail({
-        code: "UNKNOWN",
-        message: "Invalid update download URL",
-      })
-    }
+  public cancelDownload(): void {
+    this.downloadAbortController?.abort()
+  }
 
-    let tempPath: string | null = null
-    try {
-      this.downloadAbortController = new AbortController()
-
-      let filename = "Galleo-Setup.exe"
-      try {
-        const parsedName = path.basename(new URL(downloadUrl).pathname)
-        if (parsedName && parsedName.length > 3) {
-          filename = parsedName
-        }
-      } catch {
-        // Fallback default filename
+  /** Fetches the asset, following redirects only to trusted HTTPS hosts. */
+  private async fetchAsset(url: string, signal: AbortSignal): Promise<Response> {
+    let current = url
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      if (!isTrustedUpdateUrl(current)) {
+        throw new Error("Update download was refused: untrusted download address")
       }
-
-      const updatesDir = getUpdatesDir()
-      const targetPath = path.join(updatesDir, filename)
-      tempPath = `${targetPath}.download`
-
-      const response = await fetch(downloadUrl, {
+      const response = await fetch(current, {
         headers: {
           "User-Agent": "galleo-update-checker",
           Accept: "application/octet-stream, */*",
         },
-        signal: this.downloadAbortController.signal,
+        redirect: "manual",
+        signal,
       })
+      if (response.status < 300 || response.status >= 400) return response
+      const location = response.headers.get("location")
+      if (!location) break
+      current = new URL(location, current).href
+    }
+    throw new Error("Update download was redirected too many times")
+  }
 
-      if (!response.ok || !response.body) {
-        return fail({
-          code: "UNKNOWN",
-          message: `Failed to download installer (HTTP ${response.status}: ${response.statusText})`,
-        })
+  /**
+   * Downloads the installer for this platform from the latest GitHub release and keeps it only
+   * if it matches the SHA-256 digest GitHub publishes for the asset.
+   *
+   * @param {BrowserWindow} window The main Electron browser window for progress event delivery.
+   * @returns {Promise<Result<string>>} The absolute path to the downloaded installer.
+   */
+  public async downloadUpdate(window: BrowserWindow): Promise<Result<string>> {
+    if (this.downloadAbortController) {
+      return fail({ code: "UNKNOWN", message: "An update download is already running" })
+    }
+
+    const controller = new AbortController()
+    this.downloadAbortController = controller
+    let tempPath: string | null = null
+    try {
+      const releaseResponse = await fetch(GITHUB_RELEASES_URL, {
+        headers: {
+          "User-Agent": "galleo-update-checker",
+          Accept: "application/vnd.github+json",
+        },
+        signal: controller.signal,
+      })
+      if (!releaseResponse.ok) {
+        throw new Error(`Failed to read the latest release (HTTP ${releaseResponse.status})`)
+      }
+      const release = (await releaseResponse.json()) as GitHubRelease
+      const asset = this.findMatchingAsset(release.assets ?? [], process.platform, process.arch)
+      if (!asset || path.basename(asset.name) !== asset.name) {
+        throw new Error("The latest release has no installer for this system")
+      }
+      const digest = /^sha256:([0-9a-f]{64})$/i.exec(asset.digest ?? "")?.[1].toLowerCase()
+      if (!digest) {
+        throw new Error("Update refused: the release has no SHA-256 digest to verify against")
       }
 
-      const contentLengthHeader = response.headers.get("content-length")
-      const totalBytes = contentLengthHeader
-        ? parseInt(contentLengthHeader, 10)
-        : 0
+      const targetPath = path.join(getUpdatesDir(), asset.name)
+      tempPath = `${targetPath}.download`
+
+      const response = await this.fetchAsset(asset.browser_download_url, controller.signal)
+      if (!response.ok || !response.body) {
+        throw new Error(
+          `Failed to download installer (HTTP ${response.status}: ${response.statusText})`
+        )
+      }
+
+      const totalBytes = parseInt(response.headers.get("content-length") ?? "0", 10)
       let receivedBytes = 0
       let lastReportedPercent = -1
-
-      const reader = response.body.getReader()
-      const fileStream = createWriteStream(tempPath)
-
-      try {
-        while (true) {
-          const { done, value } = await reader.read()
-          if (done) break
-
-          if (value) {
-            receivedBytes += value.length
-            fileStream.write(Buffer.from(value))
-
-            if (totalBytes > 0) {
-              const percent = Math.min(
-                100,
-                Math.floor((receivedBytes / totalBytes) * 100)
-              )
-              if (percent !== lastReportedPercent) {
-                lastReportedPercent = percent
-                if (window && !window.isDestroyed()) {
-                  window.webContents.send(
-                    IPC_CHANNELS.APP_DOWNLOAD_UPDATE_PROGRESS,
-                    percent
-                  )
-                }
-              }
+      const report = (percent: number) => {
+        if (window && !window.isDestroyed()) {
+          window.webContents.send(IPC_CHANNELS.APP_DOWNLOAD_UPDATE_PROGRESS, percent)
+        }
+      }
+      const hash = createHash("sha256")
+      const meter = new Transform({
+        transform(chunk: Buffer, _encoding, done) {
+          hash.update(chunk)
+          receivedBytes += chunk.length
+          if (totalBytes > 0) {
+            const percent = Math.min(99, Math.floor((receivedBytes / totalBytes) * 100))
+            if (percent !== lastReportedPercent) {
+              lastReportedPercent = percent
+              report(percent)
             }
           }
-        }
-      } finally {
-        await new Promise<void>((resolve, reject) => {
-          fileStream.end(() => resolve())
-          fileStream.on("error", reject)
-        })
+          done(null, chunk)
+        },
+      })
+      await pipeline(
+        Readable.fromWeb(response.body as unknown as WebReadableStream),
+        meter,
+        createWriteStream(tempPath),
+        { signal: controller.signal }
+      )
+
+      if (hash.digest("hex") !== digest) {
+        throw new Error("Update refused: the downloaded file does not match its SHA-256 digest")
       }
 
       // Atomically move verified complete download into target path
       await fs.rename(tempPath, targetPath)
+      await fs.writeFile(`${targetPath}${DIGEST_SUFFIX}`, digest, "utf-8")
 
       this.downloadedInstallerPath = targetPath
       await this.cleanupPreviousVersions(targetPath)
       storageService.invalidateCache()
-
-      if (window && !window.isDestroyed()) {
-        window.webContents.send(IPC_CHANNELS.APP_DOWNLOAD_UPDATE_PROGRESS, 100)
-      }
+      report(100)
 
       return ok(targetPath)
     } catch (e: unknown) {
@@ -603,8 +648,11 @@ export class UpdateService {
         }
       }
 
-      const message =
-        e instanceof Error ? e.message : "Downloading update installer failed"
+      const message = controller.signal.aborted
+        ? "Download cancelled"
+        : e instanceof Error
+          ? e.message
+          : "Downloading update installer failed"
       return fail({
         code: "UNKNOWN",
         message,
@@ -617,11 +665,10 @@ export class UpdateService {
   /**
    * Spawns the downloaded installer and gracefully exits the application.
    *
-   * @param {string} [customPath] Optional custom installer path to execute.
    * @returns {Promise<Result<void>>}
    */
-  public async installUpdate(customPath?: string): Promise<Result<void>> {
-    let installerPath = customPath || this.downloadedInstallerPath
+  public async installUpdate(): Promise<Result<void>> {
+    let installerPath = this.downloadedInstallerPath
 
     if (!installerPath || !existsSync(installerPath)) {
       const infoResult = await this.getDownloadedInstallerInfo()
@@ -634,6 +681,19 @@ export class UpdateService {
       return fail({
         code: "UNKNOWN",
         message: "No downloaded installer is ready for installation",
+      })
+    }
+
+    // Verify again right before running it: the file has been sitting on disk
+    try {
+      const expected = (await fs.readFile(`${installerPath}${DIGEST_SUFFIX}`, "utf-8")).trim()
+      if (!expected || (await sha256OfFile(installerPath)) !== expected) {
+        throw new Error("digest mismatch")
+      }
+    } catch {
+      return fail({
+        code: "UNKNOWN",
+        message: "The installer could not be verified. Delete it and download the update again.",
       })
     }
 
@@ -786,6 +846,6 @@ export class UpdateService {
       if (match) return match
     }
 
-    return validAssets[0] || null
+    return null
   }
 }

@@ -5,11 +5,16 @@ import type {
   QualityMetrics,
 } from "../../shared/types/media"
 import type { LibraryFolderItem } from "../../shared/types/ipc"
+import type { AppSettings } from "../../shared/types/settings"
 import { initDatabase } from "../infrastructure/database"
 import {
   purgeMediaThumbnailFiles,
   resolveThumbnailPath,
 } from "../infrastructure/image-processor"
+import { rekeyMedia } from "../infrastructure/path-migration"
+import { mediaIdForPath } from "../core/media-id"
+import { toCanonicalPath } from "../../shared/paths"
+import { evaluateQuality } from "../core/quality-scoring"
 
 export class MediaRepository {
   private getDb(): Database {
@@ -27,6 +32,8 @@ export class MediaRepository {
       quality = {
         blurScore: row.blur_score,
         brightness: row.brightness,
+        peakBrightness: row.peak_brightness ?? undefined,
+        contrast: row.contrast ?? undefined,
         isDark: Boolean(row.is_dark),
         isBlurry: Boolean(row.is_blurry),
         isScreenshot: Boolean(row.is_screenshot),
@@ -53,6 +60,7 @@ export class MediaRepository {
         "exif" | "filename" | "filesystem",
       hash: row.hash ?? undefined,
       exactHash: row.exact_hash ?? undefined,
+      fullHash: row.full_hash ?? undefined,
       duration: row.duration ?? undefined,
       thumbnailPath: resolveThumbnailPath(row.thumbnail_path),
       dateModified: row.date_modified ?? undefined,
@@ -106,13 +114,15 @@ export class MediaRepository {
         date_added, date_original, date_inferred, date_filesystem,
         date_target, date_target_source, hash, exact_hash, duration, thumbnail_path, date_modified,
         blur_score, brightness, is_dark, is_blurry, is_screenshot, is_small, composite_score,
-        duplicate_group_id, is_duplicate, is_best_in_duplicate_group, similarity_index, review_state, reviewed_at, orientation
+        duplicate_group_id, is_duplicate, is_best_in_duplicate_group, similarity_index, review_state, reviewed_at, orientation,
+        peak_brightness, contrast
       ) VALUES (
         $id, $path, $name, $size, $extension, $mediaType, $width, $height,
         $dateAdded, $dateOriginal, $dateInferred, $dateFileSystem,
         $dateTarget, $dateTargetSource, $hash, $exactHash, $duration, $thumbnailPath, $dateModified,
         $blurScore, $brightness, $isDark, $isBlurry, $isScreenshot, $isSmall, $compositeScore,
-        $duplicateGroupId, $isDuplicate, $isBestInDuplicateGroup, $similarityIndex, $reviewState, $reviewedAt, $orientation
+        $duplicateGroupId, $isDuplicate, $isBestInDuplicateGroup, $similarityIndex, $reviewState, $reviewedAt, $orientation,
+        $peakBrightness, $contrast
       )
       ON CONFLICT(id) DO UPDATE SET
         path = excluded.path,
@@ -143,7 +153,13 @@ export class MediaRepository {
         is_duplicate = excluded.is_duplicate,
         is_best_in_duplicate_group = excluded.is_best_in_duplicate_group,
         similarity_index = COALESCE(excluded.similarity_index, media_items.similarity_index),
-        orientation = COALESCE(excluded.orientation, media_items.orientation)
+        orientation = COALESCE(excluded.orientation, media_items.orientation),
+        peak_brightness = excluded.peak_brightness,
+        contrast = excluded.contrast,
+        full_hash = CASE
+          WHEN media_items.date_modified IS excluded.date_modified AND media_items.size = excluded.size
+          THEN media_items.full_hash
+        END
     `)
 
     const transaction = db.transaction((batchItems: MediaItem[]) => {
@@ -182,6 +198,8 @@ export class MediaRepository {
           reviewState: item.reviewState,
           reviewedAt: item.reviewedAt ?? null,
           orientation: item.orientation ?? 0,
+          peakBrightness: item.quality?.peakBrightness ?? null,
+          contrast: item.quality?.contrast ?? null,
         })
       }
     })
@@ -189,11 +207,40 @@ export class MediaRepository {
     transaction(items)
   }
 
+  /** Whether the library has an item at exactly this file path. */
+  public hasPath(filePath: string): boolean {
+    const collate = process.platform === "linux" ? "" : "COLLATE NOCASE"
+    const canonical = toCanonicalPath(filePath)
+    return Boolean(
+      this.getDb()
+        .prepare(`SELECT 1 FROM media_items WHERE path = ? ${collate} OR path = ? ${collate}`)
+        // Backslash rows remain until the path migration has run
+        .get(canonical, canonical.replace(/\//g, "\\"))
+    )
+  }
+
+  /** Records whole-file hashes, used to confirm that large exact-duplicate candidates really match. */
+  public setFullHashes(updates: { id: string; fullHash: string }[]): void {
+    const db = this.getDb()
+    const stmt = db.prepare("UPDATE media_items SET full_hash = ? WHERE id = ?")
+    db.transaction(() => {
+      for (const u of updates) stmt.run(u.fullHash, u.id)
+    })()
+  }
+
   /**
    * Retrieves all scanned media items across all library folders.
    */
   public getAll(): MediaItem[] {
     return this.getByFolderPath("all")
+  }
+
+  /** Every id, newest first. */
+  public getAllIds(): string[] {
+    return this.getDb()
+      .prepare("SELECT id FROM media_items ORDER BY date_target DESC")
+      .all()
+      .map((row) => (row as { id: string }).id)
   }
 
   /**
@@ -411,7 +458,7 @@ export class MediaRepository {
       SET orientation = ? 
       WHERE id = ? OR path = ?
     `)
-    stmt.run(orientation, idOrPath, idOrPath)
+    stmt.run(orientation, idOrPath, toCanonicalPath(idOrPath))
   }
 
   /**
@@ -491,22 +538,33 @@ export class MediaRepository {
   ): void {
     if (!moves || moves.length === 0) return
     const db = this.getDb()
-    const stmt = db.prepare(`
-      UPDATE media_items
-      SET path = :newPath,
-          name = :newName,
-          extension = :newExtension
-      WHERE path = :oldPath
-         OR path = :oldPathForward
-         OR path COLLATE NOCASE = :oldPath
-    `)
+    const findExact = db.prepare("SELECT id FROM media_items WHERE path = ?")
+    const findNoCase = db.prepare("SELECT id FROM media_items WHERE path = ? COLLATE NOCASE")
+    const collate = process.platform === "linux" ? "" : "COLLATE NOCASE"
+    const deleteStale = db.prepare(
+      `DELETE FROM media_items WHERE id <> ? AND (id = ? OR path = ? ${collate})`
+    )
+    const update = db.prepare(
+      "UPDATE media_items SET path = ?, name = ?, extension = ? WHERE id = ?"
+    )
 
     const transaction = db.transaction((moveList: typeof moves) => {
       for (const m of moveList) {
-        stmt.run({
-          ...m,
-          oldPathForward: m.oldPath.replace(/\\/g, "/"),
-        })
+        const oldPath = toCanonicalPath(m.oldPath)
+        // The stored form may still use backslashes if the path migration has not run
+        const row = (findExact.get(oldPath) ??
+          findExact.get(m.oldPath) ??
+          findNoCase.get(oldPath) ??
+          findNoCase.get(oldPath.replace(/\//g, "\\"))) as
+          | { id: string }
+          | undefined
+        if (!row) continue
+        const newPath = toCanonicalPath(m.newPath)
+        const newId = mediaIdForPath(newPath)
+        // A row left over for the target path describes a file that is no longer there
+        deleteStale.run(row.id, newId, newPath)
+        update.run(newPath, m.newName, m.newExtension, row.id)
+        rekeyMedia(db, row.id, newId)
       }
     })
 
@@ -514,26 +572,61 @@ export class MediaRepository {
   }
 
   /**
-   * Updates is_blurry and is_dark boolean flags across all media items when thresholds change in settings.
+   * Recomputes the quality flags and score with the same function the scan uses,
+   * after the quality settings have changed.
    */
   public recalibrateQualityThresholds(
-    blurThreshold: number,
-    darknessThreshold: number
+    thresholds: AppSettings["quality"],
+    previousDarknessThreshold: number
   ): void {
     const db = this.getDb()
-    const stmt = db.prepare(`
-      UPDATE media_items
-      SET is_blurry = CASE
-            WHEN blur_score IS NOT NULL AND blur_score < ? THEN 1
-            ELSE 0
-          END,
-          is_dark = CASE
-            WHEN brightness IS NOT NULL AND brightness < ?
-                 AND (composite_score IS NULL OR composite_score < 85) THEN 1
-            ELSE 0
-          END
-    `)
-    stmt.run(blurThreshold, darknessThreshold)
+    const rows = db
+      .prepare(`
+        SELECT id, name, size, width, height, media_type, blur_score, brightness,
+               peak_brightness, contrast, is_dark, composite_score
+        FROM media_items
+        WHERE blur_score IS NOT NULL AND brightness IS NOT NULL
+      `)
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      .all() as any[]
+    const update = db.prepare(
+      "UPDATE media_items SET is_blurry = ?, is_dark = ?, is_screenshot = ?, is_small = ?, composite_score = ? WHERE id = ?"
+    )
+
+    db.transaction(() => {
+      for (const row of rows) {
+        // Rows scanned before peak and contrast were stored cannot be re-judged on them. Keep the
+        // earlier verdict where the brightness test alone already passed at the old threshold.
+        let dark: boolean | undefined
+        if (row.peak_brightness === null) {
+          if (row.brightness < previousDarknessThreshold) dark = Boolean(row.is_dark)
+          else if (row.composite_score >= 85) dark = false
+        }
+        const quality = evaluateQuality({
+          blurScore: row.blur_score,
+          brightness: row.brightness,
+          peakBrightness: row.peak_brightness ?? undefined,
+          contrast: row.contrast ?? undefined,
+          width: row.width ?? undefined,
+          height: row.height ?? undefined,
+          size: row.size,
+          filename: row.name,
+          dark: dark === undefined ? undefined : dark && row.brightness < thresholds.darknessThreshold,
+          thresholds:
+            row.media_type === "video"
+              ? { ...thresholds, screenshotDetection: false }
+              : thresholds,
+        })
+        update.run(
+          quality.isBlurry ? 1 : 0,
+          quality.isDark ? 1 : 0,
+          quality.isScreenshot ? 1 : 0,
+          quality.isSmall ? 1 : 0,
+          quality.compositeScore,
+          row.id
+        )
+      }
+    })()
   }
 
   /**

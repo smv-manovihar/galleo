@@ -12,6 +12,7 @@ import {
   DEFAULT_SIMILARITY_RADIUS,
 } from "../lib/similarity"
 import { parseSearchQuery, matchesSearch } from "../lib/media-search"
+import { MEDIA_PAGE_SIZE } from "../../shared/constants"
 
 export interface CachedDashboardMetrics {
   totalFiles: number
@@ -640,7 +641,14 @@ export const useMediaStore: UseBoundStore<StoreApi<MediaState>> = create<MediaSt
     set({ isLoading: true, activeRootPath: folderPath })
     try {
       // Always fetch all items to keep full store items map intact for all roots
-      const items = await window.api.getMediaItems("all")
+      // Loaded a page at a time so no single IPC message carries the whole library; the store is
+      // only updated once everything is in, so filters, counts and selection always see all of it
+      const ids = await window.api.getMediaIds()
+      const items: MediaItem[] = []
+      for (let i = 0; i < ids.length && requestSeq === fetchMediaItemsSeq; i += MEDIA_PAGE_SIZE) {
+        const page = await window.api.getMediaByIds(ids.slice(i, i + MEDIA_PAGE_SIZE))
+        for (const item of page) items.push(item)
+      }
       // A newer fetch (e.g. the user switched folders) superseded this one
       if (requestSeq !== fetchMediaItemsSeq) return
 

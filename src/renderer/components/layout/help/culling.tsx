@@ -484,7 +484,7 @@ export const CullingHelp: React.FC = () => {
                 Safe Staging
               </span>
               <span className="mt-0.5 text-xs leading-normal text-muted-foreground">
-                Deleted files are reviewed in the summary screen before committing them safely to your OS Recycle Bin.
+                Deleted files are reviewed in the summary screen before committing them to your OS Recycle Bin, or wherever Settings says removed files go.
               </span>
             </div>
           </div>

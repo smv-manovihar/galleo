@@ -14,11 +14,32 @@ import { SearchEngineService } from "./services/search-engine.service"
 import { MediaRepository } from "./repositories/media.repository"
 import { planOrganization } from "./core/organization"
 import { type Result, ok, fail } from "../shared/types/results"
-import { DEFAULT_SETTINGS, ENABLE_AI_FEATURES } from "../shared/constants"
+import { DEFAULT_SETTINGS, ENABLE_AI_FEATURES, MEDIA_PAGE_SIZE } from "../shared/constants"
 import { initDatabase } from "./infrastructure/database"
+import { accessService } from "./services/access.service"
+import {
+  isMediaFile,
+  isOrganizeItems,
+  isSafeFolderPattern,
+  isSettings,
+  isString,
+  isStringArray,
+} from "./core/ipc-validation"
 import { getThumbnailCacheDir } from "./infrastructure/image-processor"
  
-export function registerIpcHandlers(window: BrowserWindow): void {
+function denied(filePath: string) {
+  return fail({ code: "PERMISSION_DENIED" as const, path: filePath })
+}
+
+const invalidRequest = () => fail({ code: "UNKNOWN" as const, message: "Invalid request" })
+
+/**
+ * Registers every IPC handler once per app run.
+ * Returns the function to call for each window that gets created.
+ */
+export function registerIpcHandlers(
+  getWindow: () => BrowserWindow | null
+): (window: BrowserWindow) => void {
   const settingsService = new SettingsService()
   const scannerService = new ScannerService()
   const fileOpsService = new FileOpsService()
@@ -32,28 +53,30 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     return settingsService.getSettings()
   })
 
-  ipcMain.handle(IPC_CHANNELS.SETTINGS_SAVE, async (_, settings) => {
+  ipcMain.handle(IPC_CHANNELS.SETTINGS_SAVE, async (event, settings: unknown) => {
+    if (!isSettings(settings)) return invalidRequest()
+    // New library, destination and app trash folders have to come from the folder picker
+    const unchosen = [
+      ...settings.folders.roots.map((r) => r.path),
+      settings.folders.destination,
+      settings.folders.appTrashPath,
+    ].find((p) => p && !accessService.isInChosenFolder(p))
+    if (unchosen) return denied(unchosen)
+
     const previousRoots = settingsService
       .getSettings()
       .folders.roots.filter((r) => r.enabled)
       .map((r) => r.path)
     const res = await settingsService.saveSettings(settings)
     const enabledRoots = settings.folders.roots
-      .filter((r: { enabled: boolean; path: string }) => r.enabled)
-      .map((r: { enabled: boolean; path: string }) => r.path)
+      .filter((r) => r.enabled)
+      .map((r) => r.path)
     // Re-arming the recursive watchers is costly; only do it when the watched roots changed
     if (enabledRoots.join("\n") !== previousRoots.join("\n")) {
-      scannerService.watchFolders(window, enabledRoots)
+      scannerService.watchFolders(getValidWindow(event, getWindow), enabledRoots)
     }
     return res
   })
-
-  // Start background folder watcher/sniffer for initial root directories
-  const currentSettings = settingsService.getSettings()
-  const initialEnabledRoots = currentSettings.folders.roots
-    .filter((r) => r.enabled)
-    .map((r) => r.path)
-  scannerService.watchFolders(window, initialEnabledRoots)
 
   // Native Folder Picker Dialog
   ipcMain.handle(IPC_CHANNELS.FOLDERS_SELECT, async (event) => {
@@ -64,18 +87,21 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     if (result.canceled || result.filePaths.length === 0) {
       return null
     }
+    accessService.addPickedFolder(result.filePaths[0])
     return result.filePaths[0]
   })
 
   // Scan control
   ipcMain.handle(
     IPC_CHANNELS.SCAN_START,
-    async (event, rootPaths: string[], forceRescan?: boolean) => {
-      const targetWin = getValidWindow(event, window)
+    async (event, rootPaths: unknown, forceRescan?: boolean) => {
+      if (!isStringArray(rootPaths)) return invalidRequest()
+      const unchosen = rootPaths.find((p) => !accessService.isInChosenFolder(p))
+      if (unchosen) return denied(unchosen)
       return await scannerService.scanFolders(
         rootPaths,
-        targetWin,
-        forceRescan
+        getValidWindow(event, getWindow),
+        forceRescan === true
       )
     }
   )
@@ -90,7 +116,12 @@ export function registerIpcHandlers(window: BrowserWindow): void {
 
   ipcMain.handle(
     IPC_CHANNELS.SCAN_COUNT_FOLDERS,
-    (_event, rootPaths: string[]) => scannerService.countMediaFiles(rootPaths)
+    (_event, rootPaths: unknown) =>
+      scannerService.countMediaFiles(
+        isStringArray(rootPaths)
+          ? rootPaths.filter((p) => accessService.isInChosenFolder(p))
+          : []
+      )
   )
 
   ipcMain.handle(IPC_CHANNELS.SCAN_INTERRUPTED_CHECK, () => {
@@ -108,8 +139,12 @@ export function registerIpcHandlers(window: BrowserWindow): void {
 
 
   // Media queries
-  ipcMain.handle(IPC_CHANNELS.MEDIA_GET, (_, folderPath: string) => {
-    return mediaRepository.getByFolderPath(folderPath)
+  ipcMain.handle(IPC_CHANNELS.MEDIA_GET_IDS, () => mediaRepository.getAllIds())
+
+  ipcMain.handle(IPC_CHANNELS.MEDIA_GET_BY_IDS, (_, ids: unknown) => {
+    if (!isStringArray(ids) || ids.length > MEDIA_PAGE_SIZE) return []
+    const rows = mediaRepository.getByIds(ids)
+    return ids.flatMap((id) => rows.get(id) ?? [])
   })
 
   ipcMain.handle(IPC_CHANNELS.MEDIA_GET_FOLDERS, () => {
@@ -121,6 +156,7 @@ export function registerIpcHandlers(window: BrowserWindow): void {
   })
 
   ipcMain.handle(IPC_CHANNELS.MEDIA_CLEAR_INDEX, (_, folderPath: string) => {
+    if (!isString(folderPath)) return invalidRequest()
     try {
       mediaRepository.clearByFolder(folderPath)
       return ok(undefined)
@@ -136,6 +172,13 @@ export function registerIpcHandlers(window: BrowserWindow): void {
   ipcMain.handle(
     IPC_CHANNELS.MEDIA_UPDATE_REVIEWS,
     (_, { sessionId, updates }) => {
+      const valid =
+        isString(sessionId) &&
+        Array.isArray(updates) &&
+        updates.every(
+          (u) => isString(u?.mediaId) && ["keep", "delete", "skipped", "pending"].includes(u.state)
+        )
+      if (!valid) return invalidRequest()
       return sessionService.updateReviews(sessionId, updates)
     }
   )
@@ -143,6 +186,7 @@ export function registerIpcHandlers(window: BrowserWindow): void {
   ipcMain.handle(
     IPC_CHANNELS.MEDIA_UPDATE_ORIENTATION,
     (_, { idOrPath, orientation }: { idOrPath: string; orientation: number }): Result<void> => {
+      if (!isString(idOrPath) || !Number.isFinite(orientation)) return invalidRequest()
       try {
         mediaRepository.updateOrientation(idOrPath, orientation)
         return ok(undefined)
@@ -160,16 +204,21 @@ export function registerIpcHandlers(window: BrowserWindow): void {
   ipcMain.handle(
     IPC_CHANNELS.SESSION_GET_CHECKPOINT,
     (_, folderPath: string) => {
-      return sessionService.getCheckpoint(folderPath)
+      return isString(folderPath) ? sessionService.getCheckpoint(folderPath) : null
     }
   )
 
   ipcMain.handle(IPC_CHANNELS.SESSION_SAVE_CHECKPOINT, (_, checkpoint) => {
-    return sessionService.saveCheckpoint(checkpoint)
+    const valid =
+      isString(checkpoint?.sessionId) &&
+      isString(checkpoint.folderPath) &&
+      typeof checkpoint.decisions === "object" &&
+      Array.isArray(checkpoint.undoStack)
+    return valid ? sessionService.saveCheckpoint(checkpoint) : invalidRequest()
   })
 
   ipcMain.handle(IPC_CHANNELS.SESSION_CLEAR, (_, folderPath: string) => {
-    return sessionService.clearSession(folderPath)
+    return isString(folderPath) ? sessionService.clearSession(folderPath) : invalidRequest()
   })
 
   // Organization Planning & Execution
@@ -180,6 +229,14 @@ export function registerIpcHandlers(window: BrowserWindow): void {
       { folderPath, destination, pattern }
     ): Promise<Result<OrganizePreviewItem[]>> => {
       try {
+        if (
+          !(isString(folderPath) || isStringArray(folderPath)) ||
+          !isString(destination) ||
+          !isSafeFolderPattern(pattern)
+        ) {
+          return invalidRequest()
+        }
+        if (!accessService.isInChosenFolder(destination)) return denied(destination)
         const items = mediaRepository.getByFolderPaths(folderPath)
 
         // Find existing files in destination directory to avoid collisions
@@ -193,6 +250,7 @@ export function registerIpcHandlers(window: BrowserWindow): void {
           destinationDir: destination,
           pattern,
           existingFilePaths: existing,
+          conflictResolution: settingsService.getSettings().organization.conflictResolution,
         })
 
         return ok(plan)
@@ -209,29 +267,64 @@ export function registerIpcHandlers(window: BrowserWindow): void {
   ipcMain.handle(
     IPC_CHANNELS.ORGANIZE_EXECUTE,
     async (event, { previewItems, preserveOriginals }) => {
-      const win = BrowserWindow.fromWebContents(event.sender)
+      if (!isOrganizeItems(previewItems)) return invalidRequest()
+      const unsafe = previewItems.find(
+        (i) =>
+          !isMediaFile(i.sourcePath) ||
+          path.extname(i.sourcePath).toLowerCase() !== path.extname(i.targetPath).toLowerCase() ||
+          !accessService.isAllowed(i.sourcePath) ||
+          !accessService.isInChosenFolder(i.targetPath)
+      )
+      if (unsafe) return denied(unsafe.sourcePath)
+
       const settings = settingsService.getSettings()
       const rootPaths = settings.folders.roots.map((r) => r.path)
       return await fileOpsService.executeOrganization(
         previewItems,
-        preserveOriginals,
-        win || window,
-        rootPaths
+        preserveOriginals === true,
+        getValidWindow(event, getWindow),
+        rootPaths,
+        settings.organization.conflictResolution
       )
     }
   )
 
   // File Utilities
-  ipcMain.handle(IPC_CHANNELS.FILE_OPEN, (_, filePath: string) => {
-    return fileOpsService.openFile(filePath)
+  ipcMain.handle(IPC_CHANNELS.FILE_OPEN, async (_, filePath: unknown) => {
+    if (!isString(filePath)) return invalidRequest()
+    const stats = await fs.stat(filePath).catch(() => null)
+    if (!stats) return fail({ code: "FILE_NOT_FOUND" as const, path: filePath })
+    // Opening hands the path to the OS, so only media files and plain folders get through
+    const openable = stats.isDirectory()
+      ? accessService.isInChosenFolder(filePath) && !/\.app[\\/]*$/i.test(filePath)
+      : isMediaFile(filePath) && accessService.isAllowed(filePath)
+    return openable ? fileOpsService.openFile(filePath) : denied(filePath)
   })
 
-  ipcMain.handle(IPC_CHANNELS.FILE_SHOW, (_, filePath: string) => {
-    return fileOpsService.showFile(filePath)
+  ipcMain.handle(IPC_CHANNELS.FILE_SHOW, (_, filePath: unknown) => {
+    if (!isString(filePath)) return invalidRequest()
+    return accessService.isAllowed(filePath)
+      ? fileOpsService.showFile(filePath)
+      : denied(filePath)
   })
 
-  ipcMain.handle(IPC_CHANNELS.MEDIA_TRASH, async (_, paths: string[]) => {
-    const result = await fileOpsService.trashFiles(paths, window)
+  ipcMain.handle(IPC_CHANNELS.MEDIA_TRASH, async (_, paths: unknown) => {
+    if (!isStringArray(paths)) return invalidRequest()
+    const allowed = paths.filter((p) => isMediaFile(p) && accessService.isAllowed(p))
+    const window = getWindow() ?? undefined
+    const result = await fileOpsService.trashFiles(
+      allowed,
+      window,
+      settingsService.getSettings().folders
+    )
+    if (result.ok && allowed.length !== paths.length) {
+      const allowedSet = new Set(allowed)
+      for (const p of paths) {
+        if (!allowedSet.has(p)) {
+          result.data.failures.push({ path: p, reason: "Not part of the library" })
+        }
+      }
+    }
     const successful = result.ok ? result.data.successfulPaths : []
     if (successful.length > 0) {
       await scannerService.notifyFilesDeleted(successful, window)
@@ -320,13 +413,14 @@ export function registerIpcHandlers(window: BrowserWindow): void {
     return await updateService.checkForUpdates(force)
   })
 
-  ipcMain.handle(
-    IPC_CHANNELS.APP_DOWNLOAD_UPDATE,
-    async (event, downloadUrl: string) => {
-      const win = BrowserWindow.fromWebContents(event.sender) || window
-      return await updateService.downloadUpdate(win, downloadUrl)
-    }
-  )
+  // The renderer never names what to download: main picks it from the GitHub release
+  ipcMain.handle(IPC_CHANNELS.APP_DOWNLOAD_UPDATE, async (event) => {
+    return await updateService.downloadUpdate(getValidWindow(event, getWindow))
+  })
+
+  ipcMain.handle(IPC_CHANNELS.APP_CANCEL_DOWNLOAD, () => {
+    updateService.cancelDownload()
+  })
 
   ipcMain.handle(IPC_CHANNELS.APP_INSTALL_UPDATE, async () => {
     return await updateService.installUpdate()
@@ -361,13 +455,13 @@ export function registerIpcHandlers(window: BrowserWindow): void {
 
   // AI & Visual Search IPC Handlers
   ipcMain.handle(IPC_CHANNELS.SEARCH_SEMANTIC, async (_, params) => {
-    return await searchEngineService.search(params)
+    return ENABLE_AI_FEATURES ? await searchEngineService.search(params) : []
   })
 
   ipcMain.handle(
     IPC_CHANNELS.SEARCH_FIND_SIMILAR,
     async (_, { mediaId, limit }) => {
-      return await searchEngineService.findSimilar(mediaId, limit)
+      return ENABLE_AI_FEATURES ? await searchEngineService.findSimilar(mediaId, limit) : []
     }
   )
 
@@ -424,7 +518,7 @@ export function registerIpcHandlers(window: BrowserWindow): void {
         message: "AI features are disabled via feature flag.",
       })
     }
-    const targetWin = getValidWindow(event, window)
+    const targetWin = getValidWindow(event, getWindow)
     try {
       aiIndexerService.startIndexing(targetWin).catch(() => {})
       return ok(undefined)
@@ -435,16 +529,21 @@ export function registerIpcHandlers(window: BrowserWindow): void {
       })
     }
   })
+
+  // Watches the library folders and reports counts to the given window
+  return (window: BrowserWindow) => {
+    scannerService.watchFolders(
+      window,
+      settingsService.getSettings().folders.roots.filter((r) => r.enabled).map((r) => r.path)
+    )
+  }
 }
 
 function getValidWindow(
   event: Electron.IpcMainInvokeEvent,
-  defaultWindow: BrowserWindow
+  getWindow: () => BrowserWindow | null
 ): BrowserWindow {
-  const win = BrowserWindow.fromWebContents(event.sender)
-  const target = win || defaultWindow
-  if (!target || target.isDestroyed()) return defaultWindow
-  return target
+  return (BrowserWindow.fromWebContents(event.sender) ?? getWindow())!
 }
 
 // Utility to recursively discover files for duplicate target detection in organization preview

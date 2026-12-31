@@ -12,7 +12,8 @@ import {
   MediaContextMenu,
   type MediaContextMenuState,
 } from "../media/MediaContextMenu"
-import { getSimilaritySortedItems } from "../../lib/similarity"
+import { orderForReview } from "../../lib/review-order"
+import { useSettingsStore } from "../../stores/settings-store"
 
 interface MediaCullingModeProps {
   items: MediaItem[]
@@ -73,7 +74,8 @@ export const MediaCullingMode: React.FC<MediaCullingModeProps> = ({
   /** Undone items that should reappear at the front of the deck (most recent first) */
   const [frontOfDeckIds, setFrontOfDeckIds] = useState<string[]>([])
 
-  const sortedItems = useMemo(() => getSimilaritySortedItems(items), [items])
+  const reviewOrder = useSettingsStore((s) => s.settings.ui.reviewOrder)
+  const sortedItems = useMemo(() => orderForReview(items, reviewOrder), [items, reviewOrder])
 
   const filteredItems = useMemo(() => {
     if (onlyShowFlagged) {

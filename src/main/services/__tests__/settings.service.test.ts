@@ -55,6 +55,9 @@ describe("SettingsService.saveSettings", () => {
 
     await new SettingsService().saveSettings(makeSettings(20, 25))
 
-    expect(repo.recalibrateQualityThresholds).toHaveBeenCalledWith(20, 25)
+    expect(repo.recalibrateQualityThresholds).toHaveBeenCalledWith(
+      { blurThreshold: 20, darknessThreshold: 25 },
+      25
+    )
   })
 })

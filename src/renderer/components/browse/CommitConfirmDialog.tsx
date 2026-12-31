@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { ListX, Trash2, HardDrive, Folder, ShieldCheck, Loader2 } from "lucide-react"
 import { formatBytes } from "../../lib/format"
+import { useTrashNotice } from "../../lib/trash-notice"
 
 export interface FolderBreakdownItem {
   path: string
@@ -42,6 +43,7 @@ const CommitConfirmDialogComponent: React.FC<CommitConfirmDialogProps> = ({
   onClose,
   onConfirm,
 }) => {
+  const trashNotice = useTrashNotice()
   return (
     <AlertDialog
       open={isOpen}
@@ -146,7 +148,7 @@ const CommitConfirmDialogComponent: React.FC<CommitConfirmDialogProps> = ({
           {/* Safety Notice */}
           <div className="flex items-center gap-2 rounded-lg border border-border/40 bg-muted/20 p-2.5 text-xs text-muted-foreground">
             <ShieldCheck className="size-4 shrink-0 text-emerald-500" />
-            <span>Files move to system trash (recoverable).</span>
+            <span>{trashNotice}</span>
           </div>
         </div>
 

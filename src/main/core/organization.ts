@@ -1,5 +1,7 @@
 import type { OrganizePreviewItem } from "../../shared/types/ipc"
 import type { MediaItem } from "../../shared/types/media"
+import type { AppSettings } from "../../shared/types/settings"
+import { pathKey, toCanonicalPath } from "../../shared/paths"
 
 const MONTH_NAMES = [
   "January",
@@ -77,6 +79,7 @@ export function resolveFilenameConflict(
 /**
  * Computes target destinations for a set of media items during a dry run organization phase.
  * Resolves naming conflicts among planned items and existing files in O(N+M) time.
+ * All returned paths use forward slashes.
  */
 export function planOrganization(params: {
   items: MediaItem[]
@@ -85,19 +88,20 @@ export function planOrganization(params: {
   // A set of lowercase file paths that already exist on disk in the destination directory,
   // to avoid overwriting existing files.
   existingFilePaths: Set<string>
+  conflictResolution?: AppSettings["organization"]["conflictResolution"]
 }): OrganizePreviewItem[] {
   const { items, destinationDir, pattern, existingFilePaths } = params
+  const conflictResolution = params.conflictResolution ?? "rename"
   const result: OrganizePreviewItem[] = []
 
-  // Normalize destinationDir
-  const normalizedDest = destinationDir
-    ? destinationDir.replace(/\\/g, "/").replace(/\/$/, "")
+  const prefix = destinationDir
+    ? `${toCanonicalPath(destinationDir).replace(/\/+$/, "")}/`
     : ""
 
   // Pre-index existing files by directory for O(1) filename conflict checks
   const existingFilesByDir = new Map<string, Set<string>>()
   for (const diskPath of existingFilePaths) {
-    const norm = diskPath.replace(/\\/g, "/").toLowerCase()
+    const norm = pathKey(diskPath)
     const lastSlash = norm.lastIndexOf("/")
     if (lastSlash !== -1) {
       const dir = norm.substring(0, lastSlash + 1)
@@ -111,72 +115,69 @@ export function planOrganization(params: {
     }
   }
 
-  // Keep track of assigned files by target directory in this execution batch
-  const assignedFilesByDir = new Map<string, Set<string>>()
-  // Occupied names per target directory (existing on disk + assigned in this batch), built once per directory
-  const occupiedNamesByDir = new Map<string, Set<string>>()
+  // Names claimed by this batch, per target directory
+  const assignedByDir = new Map<string, Set<string>>()
+  // Occupied names per target directory (existing on disk + assigned in this batch)
+  const occupiedByDir = new Map<string, Set<string>>()
 
-  for (const item of items) {
+  const planned = items.flatMap((item) => {
     const date = new Date(item.dateTarget)
-    if (isNaN(date.getTime())) {
-      continue // Skip invalid dates
-    }
+    if (isNaN(date.getTime())) return [] // Skip invalid dates
 
     const folderFragment = buildFolderPathFromPattern(
       pattern,
       date,
       (item as unknown as { camera?: string }).camera
     )
-
-    // Check if filename conflict exists in this target folder
-    const targetFolderLower = normalizedDest
-      ? `${normalizedDest}/${folderFragment}`.toLowerCase()
-      : folderFragment.toLowerCase()
-
-    let occupiedNames = occupiedNamesByDir.get(targetFolderLower)
-    if (!occupiedNames) {
-      occupiedNames = new Set(existingFilesByDir.get(targetFolderLower))
-      occupiedNamesByDir.set(targetFolderLower, occupiedNames)
+    const dirKey = `${prefix}${folderFragment}`.toLowerCase()
+    let assigned = assignedByDir.get(dirKey)
+    let occupied = occupiedByDir.get(dirKey)
+    if (!assigned || !occupied) {
+      assigned = new Set()
+      occupied = new Set(existingFilesByDir.get(dirKey))
+      assignedByDir.set(dirKey, assigned)
+      occupiedByDir.set(dirKey, occupied)
     }
-    let assignedSet = assignedFilesByDir.get(targetFolderLower)
-    if (!assignedSet) {
-      assignedSet = new Set()
-      assignedFilesByDir.set(targetFolderLower, assignedSet)
+    const nameKey = item.name.toLowerCase()
+    const inPlace = prefix !== "" && pathKey(item.path) === `${dirKey}${nameKey}`
+    // Files already where they belong claim their name before anything else is planned
+    if (inPlace) {
+      assigned.add(nameKey)
+      occupied.add(nameKey)
     }
+    return [{ item, folderFragment, assigned, occupied, inPlace }]
+  })
 
-    // A file that already sits at its target keeps its name instead of being renamed against itself
-    const ownNameLower = item.name.toLowerCase()
-    const isAlreadyInPlace =
-      normalizedDest !== "" &&
-      item.path.replace(/\\/g, "/").toLowerCase() === `${targetFolderLower}${ownNameLower}` &&
-      !assignedSet.has(ownNameLower)
+  for (const { item, folderFragment, assigned, occupied, inPlace } of planned) {
+    const nameKey = item.name.toLowerCase()
+    const takenByBatch = !inPlace && assigned.has(nameKey)
+    const conflict = !inPlace && occupied.has(nameKey)
 
-    // Resolve conflict (e.g. photo.jpg -> photo_1.jpg if target file already exists)
-    const finalFilename = isAlreadyInPlace
-      ? item.name
-      : resolveFilenameConflict(item.name, occupiedNames)
+    let filename = item.name
+    // Two files of this batch can never share a name, whatever the setting for existing files is
+    if (
+      conflict &&
+      (conflictResolution === "rename" ||
+        (conflictResolution === "overwrite" && takenByBatch))
+    ) {
+      filename = resolveFilenameConflict(item.name, occupied)
+    }
+    occupied.add(filename.toLowerCase())
+    assigned.add(filename.toLowerCase())
 
-    // Track assigned filename in this directory
-    occupiedNames.add(finalFilename.toLowerCase())
-    assignedSet.add(finalFilename.toLowerCase())
-
-    const relativePath = `${folderFragment}${finalFilename}`
-    const targetPath = normalizedDest
-      ? `${normalizedDest}/${relativePath}`
-      : relativePath
-
-    const isConflict = normalizedDest
-      ? existingFilePaths.has(targetPath.toLowerCase()) ||
-        item.path.replace(/\\/g, "/").toLowerCase() === targetPath.toLowerCase()
-      : false
+    const relativePath = `${folderFragment}${filename}`
 
     result.push({
       mediaId: item.id,
       sourcePath: item.path,
-      targetPath: targetPath.replace(/\//g, "\\"), // OS matching format
-      relativePath: relativePath.replace(/\//g, "\\"),
-      conflict: isConflict,
-      conflictReason: isConflict ? "already_exists" : undefined,
+      targetPath: inPlace ? toCanonicalPath(item.path) : `${prefix}${relativePath}`,
+      relativePath,
+      conflict,
+      conflictReason: conflict
+        ? takenByBatch
+          ? "duplicate_target"
+          : "already_exists"
+        : undefined,
       dateTarget: item.dateTarget,
       dateTargetSource: item.dateTargetSource,
       size: item.size,

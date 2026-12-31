@@ -195,9 +195,10 @@ export const DuplicateAuditPage: React.FC = () => {
       const exactSubGroupsMap = new Map<string, MediaItem[]>()
       for (let i = 0; i < rawGroup.length; i++) {
         const item = rawGroup[i]
+        const contentHash = item.fullHash ?? item.exactHash
         const key =
-          item.exactHash && item.exactHash.length > 0
-            ? `hash_${item.exactHash.toLowerCase()}`
+          contentHash && contentHash.length > 0
+            ? `hash_${contentHash.toLowerCase()}`
             : `fallback_${getNormalizedFilenameBase(item.name).toLowerCase()}_${item.size}`
         let arr = exactSubGroupsMap.get(key)
         if (!arr) {

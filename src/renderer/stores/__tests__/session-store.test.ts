@@ -30,7 +30,8 @@ describe("useSessionStore", () => {
       saveSessionCheckpoint: vi.fn().mockResolvedValue(undefined),
       updateReviews: vi.fn().mockResolvedValue(undefined),
       updateMediaOrientation: vi.fn().mockResolvedValue(undefined),
-      getMediaItems: vi.fn().mockResolvedValue([]),
+      getMediaIds: vi.fn().mockResolvedValue([]),
+      getMediaByIds: vi.fn().mockResolvedValue([]),
       clearSession: vi.fn().mockResolvedValue(undefined),
       trashFiles: vi.fn().mockResolvedValue({
         ok: true,

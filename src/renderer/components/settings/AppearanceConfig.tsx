@@ -14,6 +14,8 @@ import { toast } from "sonner"
 import { Sun, Moon, Monitor, Check, Palette, Type, Sparkles } from "lucide-react"
 import { useUIStore } from "../../stores/ui-store"
 import { Switch } from "@/components/ui/switch"
+import { NativeSelect } from "@/components/ui/native-select"
+import type { AppSettings } from "../../../shared/types/settings"
 
 export const AppearanceConfig: React.FC = () => {
   const settings = useSettingsStore((s) => s.settings)
@@ -74,6 +76,32 @@ export const AppearanceConfig: React.FC = () => {
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4 p-4">
+          <div className="flex items-center justify-between gap-3">
+            <Label htmlFor="review-order" className="text-xs font-semibold text-muted-foreground">
+              Culling review order
+            </Label>
+            <NativeSelect
+              id="review-order"
+              size="sm"
+              value={settings.ui.reviewOrder}
+              onChange={(e) =>
+                saveSettings({
+                  ...settings,
+                  ui: {
+                    ...settings.ui,
+                    reviewOrder: e.target.value as AppSettings["ui"]["reviewOrder"],
+                  },
+                })
+              }
+            >
+              <option value="similarity">Similar together</option>
+              <option value="worst-first">Lowest quality first</option>
+              <option value="oldest-first">Oldest first</option>
+              <option value="newest-first">Newest first</option>
+              <option value="random">Random</option>
+            </NativeSelect>
+          </div>
+
           {/* Color Theme Section */}
           <div className="space-y-2">
             <Label className="flex items-center gap-2 text-xs font-semibold text-muted-foreground">

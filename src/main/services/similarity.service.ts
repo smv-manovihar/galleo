@@ -167,8 +167,9 @@ export class SimilarityService {
 
         this.repository.updateSimilarityIndexes(updates)
       }
-    } catch {
-      // Fail gracefully if similarity index calculation encounters an error
+    } catch (e) {
+      // The library stays usable without the similarity order
+      console.warn("Similarity ordering failed:", e)
     }
   }
 }

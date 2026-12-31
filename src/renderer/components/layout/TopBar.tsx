@@ -56,6 +56,7 @@ import {
 } from "@/components/ui/hover-card"
 import { ENABLE_AI_FEATURES } from "../../../shared/constants"
 import { helpComponentsMap, DefaultHelp } from "./help"
+import { toMediaUrl } from "../../lib/media-preloader"
 
 // Isolated subcomponents for active task pills so high-frequency progress ticks
 // (e.g. per-file scanning progress) only re-render the individual pill's progress/text elements,
@@ -593,7 +594,7 @@ const TopBarSearch: React.FC = () => {
   if (similarTargetItem) {
     const rawThumbPath = similarTargetItem.thumbnailPath || similarTargetItem.path
     const thumbSrc = rawThumbPath
-      ? `media:///${rawThumbPath.replace(/\\/g, "/")}`
+      ? toMediaUrl(rawThumbPath)
       : undefined
 
     return (

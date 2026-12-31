@@ -282,7 +282,21 @@ export const useScanStore = create<ScanState>((set, get) => ({
 
     let wasStoppedScan = false
 
-    _cleanupComplete = window.api.onScanComplete(async () => {
+    _cleanupComplete = window.api.onScanComplete(async (payload) => {
+      const unreadable = payload?.unreadableFolders ?? []
+      for (const folder of unreadable.slice(0, 3)) {
+        toast.warning(`Could not read ${folder}. Its photos stay in the library.`, {
+          duration: 10000,
+        })
+      }
+      if (unreadable.length > 3) {
+        toast.warning(`${unreadable.length - 3} more folders could not be read.`)
+      }
+      if (payload?.failedCount) {
+        toast.warning(
+          `${payload.failedCount} ${payload.failedCount === 1 ? "file" : "files"} could not be analyzed`
+        )
+      }
       if (rafProgressId) {
         cancelAnimationFrame(rafProgressId)
         rafProgressId = null
@@ -324,6 +338,8 @@ export const useScanStore = create<ScanState>((set, get) => ({
       const normRootPaths = rootPaths.map((p) => p.replace(/\\/g, "/").toLowerCase())
       const updatedRoots = latestSettings.folders.roots.map((r) => {
         const normR = r.path.replace(/\\/g, "/").toLowerCase()
+        // A root that could not be read was not scanned
+        if (unreadable.some((u) => u.toLowerCase() === normR)) return r
         if (normRootPaths.length === 0 || normRootPaths.some((p) => p === normR)) {
           return { ...r, scanned: true }
         }

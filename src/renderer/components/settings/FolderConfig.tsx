@@ -27,6 +27,7 @@ import {
   TooltipTrigger,
   TooltipContent,
 } from "@/components/ui/tooltip"
+import { TrashConfig } from "./TrashConfig"
 
 export const FolderConfig: React.FC = () => {
   const settings = useSettingsStore((s) => s.settings)
@@ -148,6 +149,8 @@ export const FolderConfig: React.FC = () => {
           )}
         </CardContent>
       </Card>
+
+      <TrashConfig />
 
       {/* Confirmation Alert Dialog */}
       <AlertDialog

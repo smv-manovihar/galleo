@@ -3,6 +3,7 @@ import type {
   SessionCheckpoint,
   UndoableAction,
 } from "../../shared/types/session"
+import { MAX_UNDO_ENTRIES } from "../../shared/constants"
 import { initDatabase } from "../infrastructure/database"
 
 function normalizeFolderPath(folderPath: string): string {
@@ -36,10 +37,13 @@ export class SessionRepository {
 
   /**
    * Saves a review session checkpoint including decisions and undo history.
-   * After the first save of a session only the rows that changed are written, so the cost of a
-   * save follows the size of the change instead of the size of the session.
+   * Only the rows that changed are written, in one transaction.
    */
-  public saveCheckpoint(checkpoint: SessionCheckpoint): void {
+  public saveCheckpoint(input: SessionCheckpoint): void {
+    const checkpoint =
+      input.undoStack.length > MAX_UNDO_ENTRIES
+        ? { ...input, undoStack: input.undoStack.slice(-MAX_UNDO_ENTRIES) }
+        : input
     const db = this.getDb()
     const folderNorm = normalizeFolderPath(checkpoint.folderPath)
 
@@ -85,62 +89,35 @@ export class SessionRepository {
         savedAt: cp.savedAt,
       })
 
-      const written = writtenSessions.get(cp.sessionId)
-      if (written && this.storedRowsMatch(db, cp.sessionId, written)) {
-        this.writeChangedRows(db, cp, written)
-        return
+      // Diff against what was last written, or against the stored rows after a restart
+      // or when other code has removed rows in bulk
+      let written = writtenSessions.get(cp.sessionId)
+      if (!written || !this.storedRowsMatch(db, cp.sessionId, written)) {
+        written = this.readStoredRows(db, cp.sessionId)
       }
-
-      // 2. Clear old decisions for this session & insert active ones in chunked batches
-      clearDecisions.run(cp.sessionId)
-      const decisionEntries = Object.entries(cp.decisions)
-      if (decisionEntries.length > 0) {
-        const chunkSize = 250
-        for (let i = 0; i < decisionEntries.length; i += chunkSize) {
-          const chunk = decisionEntries.slice(i, i + chunkSize)
-          const placeholders = chunk.map(() => "(?, ?, ?)").join(", ")
-          const stmt = db.prepare(`
-            INSERT INTO session_decisions (session_id, media_id, decision)
-            VALUES ${placeholders}
-          `)
-          const params: string[] = []
-          for (const [mediaId, decision] of chunk) {
-            params.push(cp.sessionId, mediaId, decision)
-          }
-          stmt.run(...params)
-        }
-      }
-
-      // 3. Clear old undo stack items for this session & insert active ones in chunked batches
-      clearUndo.run(cp.sessionId)
-      if (cp.undoStack.length > 0) {
-        const undoChunkSize = 100
-        for (let i = 0; i < cp.undoStack.length; i += undoChunkSize) {
-          const chunk = cp.undoStack.slice(i, i + undoChunkSize)
-          const placeholders = chunk.map(() => "(?, ?, ?, ?, ?, ?, ?)").join(", ")
-          const stmt = db.prepare(`
-            INSERT INTO undo_actions (id, session_id, media_id, type, timestamp, previous_state, new_state)
-            VALUES ${placeholders}
-          `)
-          const params: (string | number)[] = []
-          for (const undo of chunk) {
-            params.push(
-              undo.id,
-              cp.sessionId,
-              undo.mediaId,
-              undo.type,
-              undo.timestamp,
-              JSON.stringify(undo.previousState),
-              JSON.stringify(undo.newState)
-            )
-          }
-          stmt.run(...params)
-        }
-      }
+      this.writeChangedRows(db, cp, written)
     })
 
     transaction(checkpoint)
     writtenSessions.set(checkpoint.sessionId, snapshotSession(checkpoint))
+  }
+
+  private readStoredRows(db: Database, sessionId: string): WrittenSession {
+    const decisions = db
+      .prepare("SELECT media_id, decision FROM session_decisions WHERE session_id = ?")
+      .all(sessionId) as { media_id: string; decision: string }[]
+    const undo = db
+      .prepare("SELECT * FROM undo_actions WHERE session_id = ? ORDER BY timestamp ASC")
+      .all(sessionId) as { id: string; type: UndoableAction["type"]; new_state: string }[]
+    return {
+      decisions: new Map(decisions.map((d) => [d.media_id, d.decision])),
+      undo: new Map(
+        undo.map((u) => [
+          u.id,
+          undoSignature({ type: u.type, newState: JSON.parse(u.new_state) } as UndoableAction),
+        ])
+      ),
+    }
   }
 
   /**

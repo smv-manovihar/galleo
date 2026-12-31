@@ -1,20 +1,12 @@
 import type { MediaItem } from "../../shared/types/media"
+import { toMediaUrl } from "../../shared/media-url"
+
+export { toMediaUrl }
 
 const MAX_CACHE_SIZE = 60
 const MAX_CONCURRENT_PRELOADS = 6
 const decodedUrlCache = new Set<string>()
 const inFlightPromises = new Map<string, Promise<void>>()
-
-export function toMediaUrl(filePath: string, width?: number): string {
-  if (!filePath) return ""
-  let base = filePath.startsWith("media:///")
-    ? filePath
-    : `media:///${filePath.replace(/\\/g, "/")}`
-  if (width && width > 0) {
-    base += `${base.includes("?") ? "&" : "?"}w=${width}`
-  }
-  return base
-}
 
 /**
  * Preload and off-thread decode an image URL so it renders instantly (0ms)

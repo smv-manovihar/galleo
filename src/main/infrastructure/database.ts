@@ -1,5 +1,8 @@
 import Database from "better-sqlite3"
 import { getDatabasePath } from "./app-paths"
+import { migrateCanonicalPaths } from "./path-migration"
+import { backupBeforePathMigration } from "./database-backup"
+import { migrateUnusedSettings } from "./settings-migration"
 
 export { getDatabasePath } from "./app-paths"
 
@@ -144,6 +147,9 @@ export function initDatabase(): Database.Database {
   // Versioned migrations via user_version PRAGMA
   const currentVersion = (db.pragma("user_version", { simple: true }) as number) || 0
 
+  // Taken before any migration touches the data. Without it the paths are left as they are.
+  const backedUp = currentVersion >= 8 || backupBeforePathMigration(db, dbPath)
+
   if (currentVersion < 1) {
     db.transaction(() => {
       try {
@@ -224,6 +230,32 @@ export function initDatabase(): Database.Database {
       }
       db.pragma("user_version = 6")
     })()
+  }
+
+  if (currentVersion < 7) {
+    db.transaction(() => {
+      for (const column of ["full_hash TEXT", "peak_brightness REAL", "contrast REAL"]) {
+        try {
+          db.exec(`ALTER TABLE media_items ADD COLUMN ${column};`)
+        } catch {
+          // Column may already exist
+        }
+      }
+      migrateUnusedSettings(db)
+      db.pragma("user_version = 7")
+    })()
+  }
+
+  if (currentVersion < 8 && backedUp) {
+    try {
+      db.transaction(() => {
+        migrateCanonicalPaths(db, process.platform !== "linux")
+        db.pragma("user_version = 8")
+      })()
+    } catch (e) {
+      // Rolled back as a whole; the app keeps working on the old rows and retries on the next start
+      console.error("Path migration failed:", e)
+    }
   }
 
   dbInstance = db

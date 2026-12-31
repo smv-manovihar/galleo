@@ -91,6 +91,12 @@ export const DEFAULT_EXCLUDE_PATTERNS = [
   "tmp",
 ]
 
+/** Rows per IPC message when the renderer loads the library */
+export const MEDIA_PAGE_SIZE = 2000
+
+/** Oldest undo entries beyond this are dropped; decisions themselves are never dropped */
+export const MAX_UNDO_ENTRIES = 5000
+
 export const DEFAULT_SIMILARITY_RADIUS = 18
 export const MIN_SIMILARITY_RADIUS = 8
 export const MAX_SIMILARITY_RADIUS = 40
@@ -105,9 +111,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
   },
   scanning: {
     includeSubfolders: true,
-    maxDepth: 10,
+    maxDepth: 0, // unlimited
     excludePatterns: [...DEFAULT_EXCLUDE_PATTERNS],
-    minFileSize: 1024, // 1KB
+    minFileSize: 0, // no minimum
     maxFileSize: 0, // unlimited
     supportedExtensions: [...ALL_SUPPORTED_EXTENSIONS],
   },
@@ -132,10 +138,9 @@ export const DEFAULT_SETTINGS: AppSettings = {
     thumbnailSize: "md",
     confirmBeforeDelete: true,
     defaultView: "grid",
-    reviewOrder: "worst-first",
+    reviewOrder: "similarity",
   },
   performance: {
-    thumbnailCacheMaxMB: 512,
     scanBatchSize: 50,
     maxConcurrentOps: 4,
     aiEmbeddingConcurrency: 1,

@@ -291,6 +291,13 @@ export const useUIStore = create<UIState>((set, get) => ({
 
     toast.info("Downloading Galleo update in the background...", {
       id: "update-download-toast",
+      duration: Infinity,
+      action: {
+        label: "Cancel",
+        onClick: () => {
+          void window.api.cancelUpdateDownload()
+        },
+      },
     })
 
     const cleanup = window.api.onUpdateDownloadProgress((progress) => {
@@ -298,7 +305,7 @@ export const useUIStore = create<UIState>((set, get) => ({
     })
 
     try {
-      const res = await window.api.downloadUpdate(info.downloadUrl)
+      const res = await window.api.downloadUpdate()
       cleanup()
       if (res.ok) {
         set({
@@ -320,6 +327,9 @@ export const useUIStore = create<UIState>((set, get) => ({
             duration: 12000,
           }
         )
+      } else if (res.error.code === "UNKNOWN" && res.error.message === "Download cancelled") {
+        set({ isDownloadingUpdate: false, updateDownloadProgress: 0 })
+        toast.dismiss("update-download-toast")
       } else {
         const errorMsg =
           res.error.code === "UNKNOWN"
@@ -331,6 +341,8 @@ export const useUIStore = create<UIState>((set, get) => ({
         })
         toast.error(`Update download failed: ${errorMsg}`, {
           id: "update-download-toast",
+          duration: 8000,
+          action: undefined,
         })
       }
     } catch (e: unknown) {
@@ -402,6 +414,7 @@ export const useUIStore = create<UIState>((set, get) => ({
         set({
           updateError: errorMsg,
         })
+        toast.error("Update could not be installed", { description: errorMsg })
       }
     } catch (e: unknown) {
       const message =

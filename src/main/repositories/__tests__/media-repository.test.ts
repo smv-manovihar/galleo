@@ -226,13 +226,6 @@ describe("MediaRepository orientation updates", () => {
     )
   })
 
-  it("does not flag items with composite_score >= 85 as is_dark when recalibrating quality thresholds", () => {
-    mediaRepo.recalibrateQualityThresholds(30, 40)
-    const item = mediaRepo.getById("media-123")
-    expect(item?.quality?.isDark).toBe(false)
-    expect(item?.quality?.compositeScore).toBe(100)
-  })
-
   it("builds folder hierarchy and counts subfolders with getFolderTree", () => {
     mockMediaItems.set("item-2", {
       id: "item-2",

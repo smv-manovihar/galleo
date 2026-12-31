@@ -14,9 +14,9 @@ describe("media-preloader", () => {
   })
 
   it("converts filesystem paths to safe media:// URLs", () => {
-    expect(toMediaUrl("C:\\photos\\img1.jpg")).toBe("media:///C:/photos/img1.jpg")
-    expect(toMediaUrl("/photos/img1.jpg")).toBe("media:////photos/img1.jpg")
-    expect(toMediaUrl("media:///already/valid.jpg")).toBe("media:///already/valid.jpg")
+    expect(toMediaUrl("C:\\photos\\img1.jpg")).toBe("media://local/C:/photos/img1.jpg")
+    expect(toMediaUrl("/photos/img1.jpg")).toBe("media://local/photos/img1.jpg")
+    expect(toMediaUrl("media://local/already/valid.jpg")).toBe("media://local/already/valid.jpg")
     expect(toMediaUrl("")).toBe("")
   })
 
@@ -86,10 +86,10 @@ describe("media-preloader", () => {
     // Preload adjacent to index 1 (should target 0 and 2)
     preloadAdjacentMedia(mockItems, 1, 1, 1)
 
-    expect(isImagePreloaded("media:///D:/photos/p1.jpg")).toBe(true)
-    expect(isImagePreloaded("media:///D:/thumbs/t1.jpg")).toBe(true)
-    expect(isImagePreloaded("media:///D:/photos/p3.jpg")).toBe(true)
-    expect(isImagePreloaded("media:///D:/thumbs/t3.jpg")).toBe(true)
+    expect(isImagePreloaded("media://local/D:/photos/p1.jpg")).toBe(true)
+    expect(isImagePreloaded("media://local/D:/thumbs/t1.jpg")).toBe(true)
+    expect(isImagePreloaded("media://local/D:/photos/p3.jpg")).toBe(true)
+    expect(isImagePreloaded("media://local/D:/thumbs/t3.jpg")).toBe(true)
   })
 
   it("handles empty or invalid inputs gracefully", () => {

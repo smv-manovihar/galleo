@@ -13,6 +13,8 @@ import { VideoCenterPlayButton } from "./video/VideoCenterPlayButton"
 import { VideoControlsBar } from "./video/VideoControlsBar"
 import { PLAYBACK_SPEEDS, type TimeUpdateSubscriber } from "./video/video-constants"
 import { VideoFeedbackOverlay, type FeedbackPayload } from "./video/VideoFeedbackOverlay"
+import { fromMediaUrl, toMediaUrl } from "../../../shared/media-url"
+import { toCanonicalPath } from "../../../shared/paths"
 
 export interface VideoPlayerProps {
   src: string
@@ -281,12 +283,12 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
 
     // 4. Sizing & Fit Calculations
     const safeSrc = useMemo(() => {
-      return src.startsWith("media:///") ? src : `media:///${src.replace(/\\/g, "/")}`
+      return toMediaUrl(src)
     }, [src])
 
     const safePoster = useMemo(() => {
       if (!poster) return undefined
-      return poster.startsWith("media:///") ? poster : `media:///${poster.replace(/\\/g, "/")}`
+      return toMediaUrl(poster)
     }, [poster])
 
     const visualDimensions = useMemo(() => {
@@ -545,7 +547,7 @@ export const VideoPlayer = forwardRef<VideoPlayerRef, VideoPlayerProps>(
         const norm = ((newRot % 360) + 360) % 360
         setInternalRotation(newRot)
         onRotationChangeRef.current?.(norm)
-        const target = mediaId || src.replace(/^media:\/\/\//, "").replace(/\\/g, "/")
+        const target = mediaId || (src.startsWith("media:") ? fromMediaUrl(src) : toCanonicalPath(src))
         useMediaStore.getState().updateItemOrientation(target, norm)
       },
       [mediaId, src]

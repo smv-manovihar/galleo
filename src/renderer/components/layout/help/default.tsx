@@ -166,7 +166,7 @@ export const DefaultHelp: React.FC = () => {
                   Safe OS Recycle Bin
                 </span>
                 <span className="text-xs leading-relaxed text-muted-foreground">
-                  All deletions use native operating system trash facilities, ensuring you can restore any file from your Recycle Bin.
+                  By default removed files go to your Recycle Bin and can be restored. Settings can send them to a folder you choose or delete them permanently.
                 </span>
               </div>
             </div>

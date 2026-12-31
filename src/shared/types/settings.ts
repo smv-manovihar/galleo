@@ -25,8 +25,10 @@ export interface AppSettings {
   }
   scanning: {
     includeSubfolders: boolean
-    maxDepth: number
+    maxDepth: number // folders below a library root, 0 means unlimited
     excludePatterns: string[]
+    /** Default patterns the user removed, so they are not merged back in */
+    removedDefaultPatterns?: string[]
     minFileSize: number // bytes
     maxFileSize: number // bytes, 0 means unlimited
     supportedExtensions: string[]
@@ -56,10 +58,9 @@ export interface AppSettings {
     thumbnailSize: "sm" | "md" | "lg"
     confirmBeforeDelete: boolean
     defaultView: "grid" | "list" | "timeline"
-    reviewOrder: "worst-first" | "oldest-first" | "newest-first" | "random"
+    reviewOrder: "similarity" | "worst-first" | "oldest-first" | "newest-first" | "random"
   }
   performance: {
-    thumbnailCacheMaxMB: number
     scanBatchSize: number
     maxConcurrentOps: number
     aiEmbeddingConcurrency: number

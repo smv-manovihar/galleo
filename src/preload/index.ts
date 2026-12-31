@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron"
 import {
   IPC_CHANNELS,
   type ScanProgressPayload,
+  type ScanCompletePayload,
   type OrganizeProgressPayload,
   type TrashProgressPayload,
   type TrashCompletePayload,
@@ -33,7 +34,8 @@ const api: GalleoAPI = {
   },
 
   onScanComplete: (callback) => {
-    const listener = () => callback()
+    const listener = (_event: IpcRendererEvent, payload?: ScanCompletePayload) =>
+      callback(payload)
     ipcRenderer.on(IPC_CHANNELS.SCAN_COMPLETE, listener)
     return () => {
       ipcRenderer.removeListener(IPC_CHANNELS.SCAN_COMPLETE, listener)
@@ -62,17 +64,16 @@ const api: GalleoAPI = {
     }
   },
 
-  getMediaItems: (folderPath) =>
-    ipcRenderer.invoke(IPC_CHANNELS.MEDIA_GET, folderPath),
+  getMediaIds: () => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_GET_IDS),
+  getMediaByIds: (ids) => ipcRenderer.invoke(IPC_CHANNELS.MEDIA_GET_BY_IDS, ids),
 
   getLibraryFolders: () =>
     ipcRenderer.invoke(IPC_CHANNELS.MEDIA_GET_FOLDERS),
 
-  updateReviews: (sessionId, updates, undoAction) =>
+  updateReviews: (sessionId, updates) =>
     ipcRenderer.invoke(IPC_CHANNELS.MEDIA_UPDATE_REVIEWS, {
       sessionId,
       updates,
-      undoAction,
     }),
 
   updateMediaOrientation: (idOrPath, orientation) =>
@@ -95,9 +96,8 @@ const api: GalleoAPI = {
       pattern,
     }),
 
-  executeOrganization: (folderPath, previewItems, preserveOriginals) =>
+  executeOrganization: (previewItems, preserveOriginals) =>
     ipcRenderer.invoke(IPC_CHANNELS.ORGANIZE_EXECUTE, {
-      folderPath,
       previewItems,
       preserveOriginals,
     }),
@@ -141,8 +141,8 @@ const api: GalleoAPI = {
     ipcRenderer.invoke(IPC_CHANNELS.MEDIA_CLEAR_INDEX, folderPath),
   checkForUpdates: (force?: boolean) =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_CHECK_UPDATE, force),
-  downloadUpdate: (downloadUrl: string) =>
-    ipcRenderer.invoke(IPC_CHANNELS.APP_DOWNLOAD_UPDATE, downloadUrl),
+  downloadUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.APP_DOWNLOAD_UPDATE),
+  cancelUpdateDownload: () => ipcRenderer.invoke(IPC_CHANNELS.APP_CANCEL_DOWNLOAD),
   installUpdate: () => ipcRenderer.invoke(IPC_CHANNELS.APP_INSTALL_UPDATE),
   deleteDownloadedInstaller: () =>
     ipcRenderer.invoke(IPC_CHANNELS.APP_DELETE_INSTALLER),

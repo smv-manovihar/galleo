@@ -56,19 +56,18 @@ export class SettingsService {
         nativeTheme.themeSource = settings.ui.theme
       }
 
-      // 4. Recalibrate library quality flags, a full-table UPDATE, only when a threshold changed
-      if (
-        settings.quality &&
-        (settings.quality.blurThreshold !== previousQuality?.blurThreshold ||
-          settings.quality.darknessThreshold !== previousQuality?.darknessThreshold)
-      ) {
+      // 4. Recalibrate library quality flags and scores, a full-table pass, only when a threshold changed
+      const changed = (
+        ["blurThreshold", "darknessThreshold", "screenshotDetection", "minResolution"] as const
+      ).some((key) => settings.quality[key] !== previousQuality[key])
+      if (changed) {
         try {
           this.mediaRepository.recalibrateQualityThresholds(
-            settings.quality.blurThreshold ?? 15,
-            settings.quality.darknessThreshold ?? 25
+            settings.quality,
+            previousQuality.darknessThreshold
           )
-        } catch {
-          // Non-fatal
+        } catch (e) {
+          console.warn("Recalculating quality scores failed:", e)
         }
       }
 

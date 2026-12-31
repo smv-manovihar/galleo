@@ -9,6 +9,8 @@ interface ScoreParams {
   height?: number
   size: number // bytes
   filename: string
+  /** Overrides the darkness test when its inputs are not all known */
+  dark?: boolean
   thresholds: {
     blurThreshold: number
     darknessThreshold: number
@@ -51,10 +53,10 @@ export function evaluateQuality(params: ScoreParams): QualityMetrics {
   // 1. Its average brightness is below the darknessThreshold.
   // 2. Its peak brightness (95th percentile) is low (below 120) to ensure there are no bright subjects/highlights.
   // 3. Its contrast is low (below 100) to ensure it's not a high-contrast graphic or dark mode scene.
-  const isDark =
+  const isDark = params.dark ?? (
     brightness < thresholds.darknessThreshold &&
     (peakBrightness === undefined || peakBrightness < 120) &&
-    (contrast === undefined || contrast < 100)
+    (contrast === undefined || contrast < 100))
 
   const isBlurry = blurScore < thresholds.blurThreshold
 
@@ -102,6 +104,8 @@ export function evaluateQuality(params: ScoreParams): QualityMetrics {
   return {
     blurScore,
     brightness,
+    peakBrightness,
+    contrast,
     isDark,
     isBlurry,
     isScreenshot,

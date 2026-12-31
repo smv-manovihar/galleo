@@ -50,16 +50,10 @@ export const ScanConfig: React.FC = () => {
   const [concurrency, setConcurrency] = useState(
     Math.min(maxThreads, settings.performance.maxConcurrentOps ?? 4)
   )
-  // Merge stored excludePatterns with DEFAULT_EXCLUDE_PATTERNS if stored settings had old partial defaults
-  const [excludePatterns, setExcludePatterns] = useState<string[]>(() => {
-    const stored = settings.scanning.excludePatterns
-    if (!stored || stored.length === 0) {
-      return [...DEFAULT_EXCLUDE_PATTERNS]
-    }
-    // If stored contains the old 3-item list or partial list, ensure all defaults are included by default
-    const merged = Array.from(new Set([...stored, ...DEFAULT_EXCLUDE_PATTERNS]))
-    return merged
-  })
+  // Already merged with the defaults the user has not removed
+  const [excludePatterns, setExcludePatterns] = useState<string[]>(
+    () => settings.scanning.excludePatterns
+  )
   const [newPatternInput, setNewPatternInput] = useState("")
   const [isDefaultsOpen, setIsDefaultsOpen] = useState(false)
 
@@ -234,7 +228,7 @@ export const ScanConfig: React.FC = () => {
                 Include Subdirectories
               </Label>
               <p className="text-xs leading-normal text-muted-foreground">
-                Scan all subfolders recursively.
+                Scan all subfolders. When off, files in them leave the library with their review marks.
               </p>
             </div>
             <Switch
@@ -255,7 +249,7 @@ export const ScanConfig: React.FC = () => {
                 Minimum File Size Filter
               </Label>
               <p className="text-xs leading-normal text-muted-foreground">
-                Ignore files smaller than threshold (filters icon junk).
+                Ignore smaller files. They leave the library with their review marks.
               </p>
             </div>
             <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
@@ -274,6 +268,58 @@ export const ScanConfig: React.FC = () => {
               </span>
             </div>
           </div>
+
+          {/* Maximum file size and folder depth */}
+          {(
+            [
+              {
+                key: "maxFileSize",
+                label: "Maximum File Size",
+                hint: "0 means no limit. Larger files leave the library with their review marks.",
+                unit: "MB",
+                scale: 1024 * 1024,
+              },
+              {
+                key: "maxDepth",
+                label: "Folder Depth",
+                hint: "Levels to scan, 0 for all. Deeper files leave the library with their review marks.",
+                unit: "levels",
+                scale: 1,
+              },
+            ] as const
+          ).map((field) => (
+            <div
+              key={field.key}
+              className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-muted/10 p-4 sm:flex-row sm:items-center sm:gap-4"
+            >
+              <div className="min-w-0 flex-1 space-y-1">
+                <Label htmlFor={field.key} className="cursor-pointer font-semibold text-foreground">
+                  {field.label}
+                </Label>
+                <p className="text-xs leading-normal text-muted-foreground">{field.hint}</p>
+              </div>
+              <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
+                <Input
+                  id={field.key}
+                  type="number"
+                  min={0}
+                  defaultValue={Math.round(settings.scanning[field.key] / field.scale)}
+                  onBlur={async (e: React.FocusEvent<HTMLInputElement>) => {
+                    const value = parseInt(e.target.value, 10)
+                    if (isNaN(value) || value < 0) return
+                    if (value * field.scale === settings.scanning[field.key]) return
+                    await saveSettings({
+                      ...settings,
+                      scanning: { ...settings.scanning, [field.key]: value * field.scale },
+                    })
+                    toast.success("Scan rules updated successfully")
+                  }}
+                  className="h-9 w-24 border-border bg-background/50 text-center text-xs sm:w-20"
+                />
+                <span className="text-xs font-medium text-muted-foreground">{field.unit}</span>
+              </div>
+            </div>
+          ))}
 
           {/* Indexing parallelism */}
           <div className="flex flex-col justify-between gap-3 rounded-lg border border-border bg-muted/10 p-4 sm:flex-row sm:items-center sm:gap-4">

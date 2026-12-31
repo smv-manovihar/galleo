@@ -17,6 +17,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { toMediaUrl } from "../../lib/media-preloader"
 
 interface DuplicateAuditProgressSeekerProps {
   groups: MediaItem[][]
@@ -158,7 +159,7 @@ export const DuplicateAuditProgressSeeker = React.memo<DuplicateAuditProgressSee
 
     const safeThumb = previewItem
       ? previewItem.thumbnailPath || previewItem.path
-        ? `media:///${(previewItem.thumbnailPath || previewItem.path).replace(/\\/g, "/")}`
+        ? toMediaUrl(previewItem.thumbnailPath || previewItem.path)
         : null
       : null
 

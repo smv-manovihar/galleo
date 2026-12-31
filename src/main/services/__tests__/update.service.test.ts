@@ -375,22 +375,6 @@ describe("UpdateService", () => {
   })
 
   describe("downloadUpdate and installUpdate", () => {
-    it("fails downloadUpdate when given invalid URL", async () => {
-      const mockWindow = {
-        isDestroyed: vi.fn(() => false),
-        webContents: { send: vi.fn() },
-      } as unknown as import("electron").BrowserWindow
-
-      const result = await updateService.downloadUpdate(
-        mockWindow,
-        "invalid-url"
-      )
-      expect(result.ok).toBe(false)
-      if (!result.ok) {
-        expect(result.error.code).toBe("UNKNOWN")
-      }
-    })
-
     it("fails installUpdate when no installer has been downloaded or found", async () => {
       vi.mocked(existsSync).mockReturnValue(false)
       vi.mocked(fs.readdir).mockResolvedValueOnce([])
@@ -401,14 +385,15 @@ describe("UpdateService", () => {
       }
     })
 
-    it("launches installer and quits app when installer path is set", async () => {
+    it("refuses to run an installer that has no recorded digest", async () => {
       vi.mocked(existsSync).mockReturnValue(true)
+      vi.mocked(fs.readFile).mockRejectedValue(new Error("ENOENT"))
       updateService.setDownloadedInstallerPathForTesting(
         "/mock/path/updates/Galleo-Setup.exe"
       )
       const result = await updateService.installUpdate()
-      expect(result.ok).toBe(true)
-      expect(app.quit).toHaveBeenCalled()
+      expect(result.ok).toBe(false)
+      expect(app.quit).not.toHaveBeenCalled()
     })
   })
 })

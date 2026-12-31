@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils"
 import { MediaPreview } from "../media/MediaPreview"
 import { useMediaStore } from "../../stores/media-store"
 import { resolveHistoryMediaItem } from "../../lib/history-dialog-utils"
+import { toMediaUrl } from "../../lib/media-preloader"
 
 export interface DecisionHistoryDialogItem {
   id: string // unique entry ID
@@ -104,7 +105,7 @@ const HistoryRow = memo(
                 aria-label={`Preview ${item.name}`}
               >
                 <img
-                  src={`media:///${(item.thumbnailPath || item.path).replace(/\\/g, "/")}`}
+                  src={toMediaUrl(item.thumbnailPath || item.path)}
                   alt={item.name}
                   className="pointer-events-none h-full w-full object-cover select-none transition-transform duration-200 group-hover:scale-105"
                   loading="lazy"

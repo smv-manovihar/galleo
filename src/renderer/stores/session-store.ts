@@ -8,6 +8,7 @@ import type {
 } from "../../shared/types/session"
 import type { MediaItem } from "../../shared/types/media"
 import { useMediaStore, getItemIndex } from "./media-store"
+import { MAX_UNDO_ENTRIES } from "../../shared/constants"
 
 export interface TrashingProgress {
   isActive: boolean
@@ -288,7 +289,7 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
 
     const nextIndex = currentIndex + 1
     const updatedDecisions = { ...decisions, [mediaId]: state }
-    const updatedUndoStack = [...undoStack, undoAction]
+    const updatedUndoStack = [...undoStack, undoAction].slice(-MAX_UNDO_ENTRIES)
 
     const updatedCheckpoint: SessionCheckpoint = {
       ...checkpoint,
@@ -361,7 +362,7 @@ export const useSessionStore: UseBoundStore<StoreApi<SessionState>> = create<Ses
       pendingReviews.set(mediaId, state)
     }
 
-    const updatedUndoStack = [...undoStack, ...newActions]
+    const updatedUndoStack = [...undoStack, ...newActions].slice(-MAX_UNDO_ENTRIES)
     const updatedCheckpoint: SessionCheckpoint = {
       ...checkpoint,
       decisions: updatedDecisions,

@@ -156,8 +156,12 @@ export async function purgeOrphanedCacheFiles(): Promise<{ freedThumbnails: numb
 
   try {
     const db = initDatabase()
-    const rows = db.prepare("SELECT id FROM media_items").all() as Array<{ id: string }>
+    const rows = db
+      .prepare("SELECT id, thumbnail_path FROM media_items")
+      .all() as Array<{ id: string; thumbnail_path: string | null }>
     const activeMediaIds = new Set<string>(rows.map((r) => r.id))
+    // A moved file gets a new id but keeps the thumbnail made under its old one
+    const referencedFiles = new Set(rows.map((r) => r.thumbnail_path?.split(/[\\/]/).pop()))
 
     const cacheDir = getThumbnailCacheDir()
     const frameDir = getVideoFrameCacheDir()
@@ -172,6 +176,7 @@ export async function purgeOrphanedCacheFiles(): Promise<{ freedThumbnails: numb
         if (!filename.endsWith(".webp") && !filename.endsWith(".jpg") && !filename.endsWith(".png")) {
           continue
         }
+        if (referencedFiles.has(filename)) continue
 
         const baseName = filename.replace(/\.(webp|jpg|jpeg|png)$/i, "")
         const mediaId = baseName
@@ -261,53 +266,6 @@ export function isThumbnailCurrent(
   if (mediaType === "photo") return true
   if (!thumbnailPath) return false
   return thumbnailPath.endsWith(VIDEO_THUMB_SUFFIX)
-}
-
-/**
- * Generates a thumbnail for the image using sharp and returns the cached path.
- * Note: Disk photo thumbnails are disabled by default to prevent storage bloat.
- */
-export async function generateImageThumbnail(
-  imagePath: string,
-  mediaId: string
-): Promise<Result<string>> {
-  try {
-    const cacheDir = getThumbnailCacheDir()
-    const filename = `${mediaId}${IMAGE_THUMB_SUFFIX}`
-    const thumbnailPath = path.join(cacheDir, filename)
-
-    // Check if thumbnail is already cached
-    try {
-      await fs.access(thumbnailPath)
-      return ok(thumbnailPath)
-    } catch {
-      // ignore
-    }
-
-    // Invalidate/purge any previous thumbnail versions for this mediaId
-    await purgeOldThumbnailVersions(cacheDir, mediaId, filename)
-
-    // Resize image to 800x800 (high quality retina preview), keep aspect ratio, output as compressed webp
-    await sharp(imagePath)
-      .rotate()
-      .resize({
-        width: 800,
-        height: 800,
-        fit: "inside",
-        withoutEnlargement: true,
-      })
-      .webp({ quality: 80 })
-      .toFile(thumbnailPath)
-
-    return ok(thumbnailPath)
-  } catch (e: unknown) {
-    const err = e as Error
-    return fail({
-      code: "THUMBNAIL_FAILED",
-      path: imagePath,
-      reason: err.message || "Sharp thumbnail generation failed",
-    })
-  }
 }
 
 interface BrightnessMetrics {

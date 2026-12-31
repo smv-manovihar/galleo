@@ -1,6 +1,6 @@
 import { shell } from "electron"
 import fs from "fs/promises"
-import { constants as fsConstants, existsSync, statSync } from "fs"
+import { constants as fsConstants, existsSync, readdirSync } from "fs"
 import path from "path"
 import trash from "trash"
 import { type Result, fail, ok } from "../../shared/types/results"
@@ -12,7 +12,7 @@ export function normalizePath(p: string): string {
   return path.normalize(p)
 }
 
-function isSamePath(a: string, b: string): boolean {
+export function isSamePath(a: string, b: string): boolean {
   const resolvedA = path.resolve(a)
   const resolvedB = path.resolve(b)
   return process.platform === "linux"
@@ -33,34 +33,6 @@ export async function fileExists(filePath: string): Promise<boolean> {
 }
 
 /**
- * Returns basic file stats (size in bytes, filesystem birthtime and mtime in ISO format).
- */
-export function getFileSyncStats(
-  filePath: string
-): Result<{ size: number; birthtime: string; mtime: string }> {
-  try {
-    const stats = statSync(filePath)
-    return ok({
-      size: stats.size,
-      birthtime: stats.birthtime.toISOString(),
-      mtime: stats.mtime.toISOString(),
-    })
-  } catch (e: unknown) {
-    const err = e as { code?: string; message?: string }
-    if (err.code === "ENOENT") {
-      return fail({ code: "FILE_NOT_FOUND", path: filePath })
-    }
-    if (err.code === "EACCES") {
-      return fail({ code: "PERMISSION_DENIED", path: filePath })
-    }
-    return fail({
-      code: "UNKNOWN",
-      message: err.message || "Stats reading failed",
-    })
-  }
-}
-
-/**
  * Verifies that the destination drive has enough remaining space for the planned copy/move operations.
  */
 export async function checkAvailableDiskSpace(
@@ -71,7 +43,12 @@ export async function checkAvailableDiskSpace(
     // Note: Node.js does not have standard cross-platform fs.statfs in older versions,
     // but Node.js 18.9.0+ has fs.statfs. Let's try to use it, fallback gracefully if not supported.
     if (typeof fs.statfs === "function") {
-      const stats = await fs.statfs(dirPath)
+      // The destination folder usually does not exist yet; measure its closest existing parent
+      let probe = path.resolve(dirPath)
+      while (!existsSync(probe) && path.dirname(probe) !== probe) {
+        probe = path.dirname(probe)
+      }
+      const stats = await fs.statfs(probe)
       const freeSpace = stats.bfree * stats.bsize
       if (freeSpace < requiredBytes) {
         return fail({ code: "DISK_FULL", requiredBytes, path: dirPath })
@@ -91,6 +68,25 @@ export interface TrashBatchResult {
   failures: { path: string; reason: string }[]
 }
 
+export const FOLDER_UNREADABLE =
+  "Its folder could not be read, so the file stays in the library"
+
+/**
+ * A missing file only counts as removed while its folder can be listed; otherwise the drive may
+ * just be away. For a file nothing was done to, an empty folder is not proof either, as that is
+ * what an unmounted drive leaves behind.
+ */
+export function isConfirmedGone(filePath: string, { allowEmptyFolder = false } = {}): boolean {
+  const normalized = path.normalize(filePath)
+  if (existsSync(normalized)) return false
+  try {
+    const entries = readdirSync(path.dirname(normalized))
+    return allowEmptyFolder || entries.length > 0
+  } catch {
+    return false
+  }
+}
+
 function describeTrashError(e: unknown): string {
   const err = e as { code?: string; message?: string }
   if (err.code === "EBUSY") return "File is in use by another program"
@@ -102,7 +98,8 @@ function describeTrashError(e: unknown): string {
  * Moves files to the OS Recycle Bin/Trash in chunks.
  * Each chunk goes through one native `trash` call (one helper process per chunk),
  * then every path still on disk is retried individually with Electron's shell.trashItem.
- * Success is decided by the file actually leaving disk, so a path that is already gone counts as trashed.
+ * Success is decided by the file actually leaving disk, so a path that is already gone counts as trashed
+ * if its folder is still there.
  */
 export async function moveManyToTrash(
   filePaths: string[],
@@ -113,7 +110,12 @@ export async function moveManyToTrash(
 
   for (let i = 0; i < filePaths.length; i += TRASH_CHUNK_SIZE) {
     const chunk = filePaths.slice(i, i + TRASH_CHUNK_SIZE)
-    const remaining = chunk.filter((p) => existsSync(normalizePath(p)))
+    const remaining: string[] = []
+    for (const p of chunk) {
+      if (existsSync(normalizePath(p))) remaining.push(p)
+      else if (isConfirmedGone(p)) successfulPaths.push(p)
+      else failures.push({ path: p, reason: FOLDER_UNREADABLE })
+    }
 
     if (remaining.length > 0) {
       try {
@@ -123,10 +125,11 @@ export async function moveManyToTrash(
       }
     }
 
-    for (const p of chunk) {
+    for (const p of remaining) {
       const normalized = normalizePath(p)
       if (!existsSync(normalized)) {
-        successfulPaths.push(p)
+        if (isConfirmedGone(p, { allowEmptyFolder: true })) successfulPaths.push(p)
+        else failures.push({ path: p, reason: FOLDER_UNREADABLE })
         continue
       }
       try {
@@ -195,6 +198,9 @@ export async function moveFile(
     if (err.code === "EBUSY") {
       return fail({ code: "FILE_BUSY", path: srcPath })
     }
+    if (err.code === "ENOSPC") {
+      return fail({ code: "DISK_FULL", requiredBytes: 0, path: destPath })
+    }
     if (err.code === "EEXIST") {
       return fail({ code: "UNKNOWN", message: `Destination already exists: ${destPath}` })
     }
@@ -229,6 +235,9 @@ export async function copyFile(
     }
     if (err.code === "EBUSY") {
       return fail({ code: "FILE_BUSY", path: srcPath })
+    }
+    if (err.code === "ENOSPC") {
+      return fail({ code: "DISK_FULL", requiredBytes: 0, path: destPath })
     }
     if (err.code === "EEXIST") {
       return fail({ code: "UNKNOWN", message: `Destination already exists: ${destPath}` })

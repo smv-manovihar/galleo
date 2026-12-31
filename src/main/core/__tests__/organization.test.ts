@@ -97,22 +97,14 @@ describe("planOrganization", () => {
 
     // item1 has no conflicts
     const plan1 = plan.find((p) => p.mediaId === "item1")!
-    expect(plan1.targetPath).toBe("D:\\Target\\2024\\03\\photo.jpg")
+    expect(plan1.targetPath).toBe("D:/Target/2024/03/photo.jpg")
     expect(plan1.conflict).toBe(false)
 
     // item2 will conflict because of existing file in destination
     const plan2 = plan.find((p) => p.mediaId === "item2")!
-    // Wait, since we are doing conflict resolution (rename):
-    // If conflictResolution in Settings is "rename", the target path is adjusted to "other_1.jpg",
-    // and conflict becomes false since the renamed path does not exist on disk!
-    // Let's verify our logic: planOrganization resolves conflicts by generating a non-conflicting filename
-    // and setting conflict to true only if it can't be resolved or if the final target conflicts.
-    // In our implementation, `isConflict` is defined as `existingFilePaths.has(targetPath.toLowerCase())`
-    // which checks the resolved targetPath. Since targetPath is resolved to other_1.jpg, and other_1.jpg
-    // is NOT in existing, `conflict` will be false! This is correct (no collision on target).
-    // Let's test that item2 resolves to other_1.jpg.
-    expect(plan2.targetPath).toBe("D:\\Target\\2024\\03\\other_1.jpg")
-    expect(plan2.conflict).toBe(false)
+    // Renamed to a free name, and still reported as a conflict
+    expect(plan2.targetPath).toBe("D:/Target/2024/03/other_1.jpg")
+    expect(plan2.conflict).toBe(true)
   })
 
   it("plans organization without destinationDir for dry-run preview", () => {
@@ -129,8 +121,8 @@ describe("planOrganization", () => {
     })
 
     expect(plan.length).toBe(1)
-    expect(plan[0].relativePath).toBe("2024\\03\\photo.jpg")
-    expect(plan[0].targetPath).toBe("2024\\03\\photo.jpg")
+    expect(plan[0].relativePath).toBe("2024/03/photo.jpg")
+    expect(plan[0].targetPath).toBe("2024/03/photo.jpg")
     expect(plan[0].conflict).toBe(false)
     expect(plan[0].dateTarget).toBe("2024-03-15T12:00:00.000Z")
     expect(plan[0].dateTargetSource).toBe("filesystem")
@@ -153,10 +145,10 @@ describe("planOrganization", () => {
     })
 
     const inPlacePlan = plan.find((p) => p.mediaId === "item1")!
-    expect(inPlacePlan.targetPath).toBe("D:\\Target\\2024\\03\\photo.jpg")
-    expect(inPlacePlan.conflict).toBe(true)
+    expect(inPlacePlan.targetPath).toBe("D:/Target/2024/03/photo.jpg")
+    expect(inPlacePlan.conflict).toBe(false)
     // A different file with the same name must not take the occupied slot
     const incomingPlan = plan.find((p) => p.mediaId === "item2")!
-    expect(incomingPlan.targetPath).toBe("D:\\Target\\2024\\03\\photo_1.jpg")
+    expect(incomingPlan.targetPath).toBe("D:/Target/2024/03/photo_1.jpg")
   })
 })

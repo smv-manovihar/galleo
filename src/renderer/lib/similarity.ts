@@ -79,7 +79,8 @@ export function computePerceptualDistance(
   }
 
   // 2. Exact byte-for-byte content hash match
-  if (itemA.exactHash && itemB.exactHash && itemA.exactHash === itemB.exactHash) {
+  const contentA = itemA.fullHash ?? itemA.exactHash
+  if (contentA && contentA === (itemB.fullHash ?? itemB.exactHash)) {
     return 0
   }
 

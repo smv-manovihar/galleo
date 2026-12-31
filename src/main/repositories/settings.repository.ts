@@ -29,10 +29,14 @@ export class SettingsRepository {
         scanning: {
           ...DEFAULT_SETTINGS.scanning,
           ...parsed.scanning,
-          excludePatterns:
-            parsed.scanning?.excludePatterns && parsed.scanning.excludePatterns.length > 0
-              ? Array.from(new Set([...parsed.scanning.excludePatterns, ...DEFAULT_EXCLUDE_PATTERNS]))
-              : [...DEFAULT_EXCLUDE_PATTERNS],
+          excludePatterns: Array.from(
+            new Set([
+              ...(parsed.scanning?.excludePatterns ?? []),
+              ...DEFAULT_EXCLUDE_PATTERNS.filter(
+                (p) => !parsed.scanning?.removedDefaultPatterns?.includes(p)
+              ),
+            ])
+          ),
         },
         quality: { ...DEFAULT_SETTINGS.quality, ...parsed.quality },
         organization: {
@@ -50,7 +54,15 @@ export class SettingsRepository {
 
   public saveSettings(settings: AppSettings): void {
     const db = this.getDb()
-    const serialized = JSON.stringify(settings)
+    const serialized = JSON.stringify({
+      ...settings,
+      scanning: {
+        ...settings.scanning,
+        removedDefaultPatterns: DEFAULT_EXCLUDE_PATTERNS.filter(
+          (p) => !settings.scanning.excludePatterns.includes(p)
+        ),
+      },
+    })
     const stmt = db.prepare(`
       INSERT INTO settings (key, value)
       VALUES (?, ?)

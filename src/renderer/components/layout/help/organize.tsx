@@ -160,7 +160,7 @@ export const OrganizeHelp: React.FC = () => {
                   Collision Resolution Engine
                 </span>
                 <span className="text-xs leading-relaxed text-muted-foreground">
-                  Target folder name collisions automatically append clean numerical suffixes (e.g., `photo (1).jpg`) to ensure zero file overwrite risk.
+                  When a file already exists you choose: keep both (adds a suffix such as `photo_1.jpg`), skip, or replace, which moves the existing file to the system trash first.
                 </span>
               </div>
               <div className="flex flex-col gap-1 rounded-xl border border-border/50 bg-muted/10 p-3">

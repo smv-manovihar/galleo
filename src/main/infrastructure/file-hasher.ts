@@ -2,7 +2,7 @@ import fs from "fs"
 import crypto from "crypto"
 import { type Result, ok, fail } from "../../shared/types/results"
 
-const FULL_HASH_THRESHOLD = 512 * 1024 // 512 KB
+export const FULL_HASH_THRESHOLD = 512 * 1024 // 512 KB
 const CHUNK_SIZE = 64 * 1024 // 64 KB
 
 /**
@@ -80,4 +80,13 @@ export async function computeFastContentHash(
       reason: err.message || "Failed to compute file content hash",
     })
   }
+}
+
+/** SHA-256 of the whole file, streamed. */
+export async function computeFullContentHash(filePath: string): Promise<string> {
+  const hash = crypto.createHash("sha256")
+  for await (const chunk of fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 })) {
+    hash.update(chunk as Buffer)
+  }
+  return hash.digest("hex")
 }

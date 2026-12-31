@@ -2,7 +2,7 @@ import type { MediaItem } from "./media"
 
 export interface UndoableAction {
   id: string
-  type: "mark-delete" | "mark-keep" | "skip" | "move" | "rename"
+  type: "mark-delete" | "mark-keep" | "skip"
   mediaId: string
   timestamp: number
   previousState: Partial<MediaItem> & {

@@ -83,6 +83,7 @@ import { cn } from "@/lib/utils"
 import { MediaPreview } from "../media/MediaPreview"
 import type { MediaItem } from "../../../shared/types/media"
 import { formatBytes } from "../../lib/format"
+import { NativeSelect } from "@/components/ui/native-select"
 
 interface FolderNode {
   name: string
@@ -852,6 +853,7 @@ const OrganizeResultCard: React.FC<{ result: OrganizeResult; onDismiss: () => vo
   onDismiss,
 }) => {
   const verb = result.mode === "copy" ? "copied" : "moved"
+  const skippedNote = result.skippedCount > 0 ? `, ${result.skippedCount} skipped` : ""
   const failedCount = result.errorMessage
     ? result.totalCount
     : result.failures.length
@@ -864,8 +866,8 @@ const OrganizeResultCard: React.FC<{ result: OrganizeResult; onDismiss: () => vo
   const title = result.errorMessage
     ? `No files ${verb}`
     : failedCount > 0
-      ? `${result.succeededCount} ${verb}, ${failedCount} failed`
-      : `${result.succeededCount} ${result.succeededCount === 1 ? "file" : "files"} ${verb}`
+      ? `${result.succeededCount} ${verb}${skippedNote}, ${failedCount} failed`
+      : `${result.succeededCount} ${result.succeededCount === 1 ? "file" : "files"} ${verb}${skippedNote}`
   const destinationName = result.destination.split(/[\\/]/).pop() || result.destination
 
   const handleOpenDestination = async () => {
@@ -1006,7 +1008,8 @@ export const DateOrganizer: React.FC = () => {
   >("all")
 
   // A preview is only valid for the sources, destination and pattern it was generated with
-  const currentPlanSignature = `${selectedSources.join("|")}::${destination}::${pattern}`
+  const conflictResolution = settings.organization.conflictResolution
+  const currentPlanSignature = `${selectedSources.join("|")}::${destination}::${pattern}::${conflictResolution}`
 
   // Source selection handler
   const handleSourcesChange = async (newSources: string[]) => {
@@ -1475,6 +1478,30 @@ export const DateOrganizer: React.FC = () => {
                     }}
                   />
                 </div>
+                <div className="flex items-center justify-between gap-3">
+                  <Label htmlFor="conflict-resolution" className="text-xs font-semibold text-foreground">
+                    If a file already exists
+                  </Label>
+                  <NativeSelect
+                    id="conflict-resolution"
+                    size="sm"
+                    value={conflictResolution}
+                    onChange={(e) =>
+                      saveSettings({
+                        ...settings,
+                        organization: {
+                          ...settings.organization,
+                          conflictResolution: e.target
+                            .value as typeof conflictResolution,
+                        },
+                      })
+                    }
+                  >
+                    <option value="rename">Keep both</option>
+                    <option value="skip">Skip</option>
+                    <option value="overwrite">Replace</option>
+                  </NativeSelect>
+                </div>
               </section>
             </CardContent>
 
@@ -1808,7 +1835,12 @@ export const DateOrganizer: React.FC = () => {
             {conflictCount > 0 && (
               <div className="flex items-center gap-1.5 rounded-lg bg-amber-500/10 px-3 py-2 text-amber-700 dark:text-amber-400">
                 <TriangleAlert className="size-3.5 shrink-0" />
-                {conflictCount} {conflictCount === 1 ? "conflict" : "conflicts"}: existing files are never overwritten.
+                {conflictCount} {conflictCount === 1 ? "conflict" : "conflicts"}:{" "}
+                {conflictResolution === "overwrite"
+                  ? "existing files move to the system trash first."
+                  : conflictResolution === "skip"
+                    ? "these files stay where they are."
+                    : "both files are kept."}
               </div>
             )}
           </div>

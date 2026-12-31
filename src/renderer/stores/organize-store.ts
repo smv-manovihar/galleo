@@ -5,12 +5,19 @@ import type {
   OrganizeProgressPayload,
 } from "../../shared/types/ipc"
 import { useMediaStore } from "./media-store"
+import {
+  useSessionStore,
+  flushPendingCheckpointSave,
+  flushPendingReviews,
+} from "./session-store"
 
 export interface OrganizeResult {
   mode: "move" | "copy"
   destination: string
   totalCount: number
   succeededCount: number
+  /** Left in place because a file already existed at the target */
+  skippedCount: number
   failures: { file: string; error: string }[]
   /** Set when the whole run was rejected (e.g. not enough disk space) */
   errorMessage?: string
@@ -47,6 +54,7 @@ export const useOrganizeStore = create<OrganizeState>((set) => ({
     const mode = preserveOriginals ? "copy" : "move"
     const verb = preserveOriginals ? "copied" : "moved"
     const failures: OrganizeResult["failures"] = []
+    let skippedCount = 0
 
     if (cleanupProgressListener) {
       cleanupProgressListener()
@@ -68,12 +76,17 @@ export const useOrganizeStore = create<OrganizeState>((set) => ({
       if (!p.success) {
         failures.push({ file: p.currentFile, error: p.error || "Unknown error" })
       }
+      if (p.skipped) skippedCount++
       set({ progress: p })
     })
 
+    // Moved files get new ids: save pending decisions first and reload the session afterwards
+    flushPendingCheckpointSave()
+    const sessionId = useSessionStore.getState().checkpoint?.sessionId
+    if (sessionId) flushPendingReviews(sessionId)
+
     try {
       const res = await window.api.executeOrganization(
-        activeRootPath,
         previewItems,
         preserveOriginals
       )
@@ -86,19 +99,22 @@ export const useOrganizeStore = create<OrganizeState>((set) => ({
               ? "Not enough free space on the destination drive"
               : res.error.code
         set({
-          lastResult: { mode, destination, totalCount: count, succeededCount: 0, failures: [], errorMessage },
+          lastResult: { mode, destination, totalCount: count, succeededCount: 0, skippedCount: 0, failures: [], errorMessage },
         })
         toast.error("File organization failed", { description: errorMessage })
         return
       }
 
-      const succeededCount = count - failures.length
+      useSessionStore.setState({ checkpoint: null, currentIndex: 0, decisions: {}, undoStack: [] })
+      const succeededCount = count - failures.length - skippedCount
       set({
-        lastResult: { mode, destination, totalCount: count, succeededCount, failures: [...failures] },
+        lastResult: { mode, destination, totalCount: count, succeededCount, skippedCount, failures: [...failures] },
       })
       if (failures.length === 0) {
         toast.success(`Files ${verb}`, {
-          description: `${succeededCount} ${succeededCount === 1 ? "file" : "files"} ${verb} into date folders.`,
+          description: `${succeededCount} ${succeededCount === 1 ? "file" : "files"} ${verb} into date folders${
+            skippedCount > 0 ? `, ${skippedCount} skipped` : ""
+          }.`,
         })
       } else {
         toast.warning("File organization finished with errors", {
@@ -120,7 +136,7 @@ export const useOrganizeStore = create<OrganizeState>((set) => ({
       console.error("Execution failed:", err)
       const errorMessage = err.message || "An unexpected error occurred during execution."
       set({
-        lastResult: { mode, destination, totalCount: count, succeededCount: 0, failures: [], errorMessage },
+        lastResult: { mode, destination, totalCount: count, succeededCount: 0, skippedCount: 0, failures: [], errorMessage },
       })
       toast.error("File organization failed", { description: errorMessage })
     } finally {

@@ -19,6 +19,7 @@ import { MediaPropertiesPanel } from "./preview/MediaPropertiesPanel"
 import { ZoomControls } from "./preview/ZoomControls"
 import { ImagePreviewViewport } from "./preview/ImagePreviewViewport"
 import { preloadAdjacentMedia } from "../../lib/media-preloader"
+import { toMediaUrl } from "../../lib/media-preloader"
 
 export interface MediaPreviewProps {
   item: MediaItem | null
@@ -560,7 +561,7 @@ const MAX_SCALE = 6
 
   if (!item) return null
 
-  const safeSrc = `media:///${item.path.replace(/\\/g, "/")}`
+  const safeSrc = toMediaUrl(item.path)
 
   return (
     <Dialog
@@ -637,7 +638,7 @@ const MAX_SCALE = 6
                       rotation={rotation}
                       poster={
                         item.thumbnailPath
-                          ? `media:///${item.thumbnailPath.replace(/\\/g, "/")}`
+                          ? toMediaUrl(item.thumbnailPath)
                           : undefined
                       }
                       className="h-full w-full"
@@ -660,7 +661,7 @@ const MAX_SCALE = 6
                     src={safeSrc}
                     thumbnailSrc={
                       item.thumbnailPath
-                        ? `media:///${item.thumbnailPath.replace(/\\/g, "/")}`
+                        ? toMediaUrl(item.thumbnailPath)
                         : undefined
                     }
                     alt={item.name}

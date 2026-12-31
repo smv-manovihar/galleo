@@ -10,7 +10,10 @@ import { registerIpcHandlers } from "./ipc-router"
 import { initDatabase, closeDatabase } from "./infrastructure/database"
 import { createLimiter } from "./infrastructure/concurrency"
 import { isHeifPath } from "./infrastructure/heif-decoder"
-import { openImage } from "./infrastructure/image-processor"
+import { openImage, getThumbnailCacheDir } from "./infrastructure/image-processor"
+import { accessService } from "./services/access.service"
+import { isPathWithin } from "./core/path-access"
+import { fromMediaUrl } from "../shared/media-url"
 import { SettingsRepository } from "./repositories/settings.repository"
 
 // Register custom media protocol to load local files safely in Electron
@@ -18,7 +21,6 @@ protocol.registerSchemesAsPrivileged([
   {
     scheme: "media",
     privileges: {
-      bypassCSP: true,
       secure: true,
       supportFetchAPI: true,
       stream: true,
@@ -70,6 +72,12 @@ function createWindow(): void {
     },
   })
 
+  // The window only ever shows the app itself
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }))
+  mainWindow.webContents.on("will-navigate", (event) => {
+    if (event.url !== mainWindow?.webContents.getURL()) event.preventDefault()
+  })
+
   // Open developer tools in development
   const devServerUrl = process.env.VITE_DEV_SERVER_URL
   if (devServerUrl) {
@@ -85,12 +93,6 @@ function createWindow(): void {
   mainWindow.on("closed", () => {
     mainWindow = null
   })
-
-  // Initialize SQLite schema and SQLite connection
-  initDatabase()
-
-  // Register IPC Routing Handlers
-  registerIpcHandlers(mainWindow)
 }
 
 function getMimeType(filePath: string): string {
@@ -200,27 +202,17 @@ app.whenReady().then(() => {
       const url = new URL(request.url)
       let resolvedPath: string
       try {
-        resolvedPath = decodeURIComponent(url.pathname)
+        resolvedPath = fromMediaUrl(request.url)
       } catch {
         return new Response("Bad Request: Invalid URI encoding", { status: 400 })
       }
 
-      // If Electron normalized the drive letter as host, reconstruct the Windows path
-      if (url.host) {
-        if (url.host.length === 1 && /^[a-zA-Z]$/.test(url.host)) {
-          resolvedPath = url.host + ":" + resolvedPath
-        } else {
-          resolvedPath = url.host + resolvedPath
-        }
-      }
-
-      // Strip leading slash before drive letter on Windows if present (e.g. "/D:/..." -> "D:/...")
-      if (
-        resolvedPath.startsWith("/") &&
-        resolvedPath.length > 2 &&
-        resolvedPath[2] === ":"
-      ) {
-        resolvedPath = resolvedPath.slice(1)
+      const isServable =
+        getMimeType(resolvedPath) !== "application/octet-stream" &&
+        (isPathWithin(resolvedPath, getThumbnailCacheDir()) ||
+          accessService.isAllowed(resolvedPath))
+      if (!isServable) {
+        return new Response("Forbidden", { status: 403 })
       }
 
       const mediaStat = await getMediaFileStat(resolvedPath)
@@ -407,11 +399,17 @@ app.whenReady().then(() => {
     }
   })
 
-  createWindow()
+  initDatabase()
+  const attachWindow = registerIpcHandlers(() => mainWindow)
+  const openWindow = () => {
+    createWindow()
+    attachWindow(mainWindow!)
+  }
+  openWindow()
 
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) {
-      createWindow()
+      openWindow()
     }
   })
 })

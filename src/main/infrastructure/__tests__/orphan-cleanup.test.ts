@@ -25,9 +25,14 @@ let mockActiveIds = new Set<string>()
 vi.mock("../database", () => ({
   initDatabase: () => ({
     prepare: (sql: string) => {
-      if (sql.includes("SELECT id FROM media_items")) {
+      if (sql.includes("FROM media_items")) {
         return {
-          all: () => Array.from(mockActiveIds).map((id) => ({ id })),
+          all: () =>
+            Array.from(mockActiveIds).map((id) => ({
+              id,
+              // A moved file keeps the thumbnail made under its previous id
+              thumbnail_path: id === "active-media-1" ? "/x/previous-id_poster_v3.webp" : null,
+            })),
         }
       }
       return {
@@ -102,6 +107,7 @@ describe("Orphan Thumbnail & Frame Cache Cleanup", () => {
           { name: "active-media-2_v3.webp", isDirectory: () => false },
           { name: "orphaned-item_poster_v3.webp", isDirectory: () => false },
           { name: "orphaned-legacy_v1.webp", isDirectory: () => false },
+          { name: "previous-id_poster_v3.webp", isDirectory: () => false },
           { name: "video_frames", isDirectory: () => true },
         ] as unknown as Awaited<ReturnType<typeof fs.readdir>>
       })

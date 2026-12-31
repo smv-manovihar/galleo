@@ -82,6 +82,14 @@ export async function findDuplicates(
   })
 
   const n = parsedItems.length
+  // The same bits packed eight nibbles to a word, so a 256-bit comparison is 8 steps instead of 64
+  const packed = parsedItems.map(({ nibbles }) => {
+    const words = new Uint32Array(Math.ceil(nibbles.length / 8))
+    for (let i = 0; i < nibbles.length; i++) {
+      words[i >> 3] |= (nibbles[i] & 15) << ((i & 7) * 4)
+    }
+    return words
+  })
   const assigned = new Uint8Array(n) // 0 = unassigned, 1 = assigned to a group
 
   // Guard against degenerate/flat hashes (e.g. empty or 64+ byte all-zero hashes)
@@ -98,6 +106,14 @@ export async function findDuplicates(
       if (allZero) return true
     }
     return false
+  }
+
+  const degenerate = parsedItems.map((p) => isDegenerateHash(p.nibbles))
+
+  function popCount(x: number): number {
+    x -= (x >>> 1) & 0x55555555
+    x = (x & 0x33333333) + ((x >>> 2) & 0x33333333)
+    return (Math.imul((x + (x >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24)
   }
 
   // Helper to compute perceptual distance between two parsed items
@@ -121,12 +137,12 @@ export async function findDuplicates(
         ((n1.length >= 128 && n2.length === 64) || (n2.length >= 128 && n1.length === 64))
       ) {
         isMixedLength = true
-        const longer = n1.length > n2.length ? n1 : n2
-        const shorter = n1.length > n2.length ? n2 : n1
-        const primaryStart = longer.length >= 128 ? 64 : 0
+        const longer = n1.length > n2.length ? packed[idx1] : packed[idx2]
+        const shorter = n1.length > n2.length ? packed[idx2] : packed[idx1]
+        const primaryStart = 8 // the primary frame starts at nibble 64
         let dist = 0
-        for (let k = 0; k < 64; k++) {
-          dist += NIBBLE_BIT_COUNT[longer[primaryStart + k] ^ shorter[k]]
+        for (let k = 0; k < 8; k++) {
+          dist += popCount(longer[primaryStart + k] ^ shorter[k])
           if (dist > maxDistance) {
             dist = -1
             break
@@ -139,7 +155,7 @@ export async function findDuplicates(
     }
 
     // Do not match degenerate/flat hashes (e.g. all 0s or all Fs) via perceptual comparison
-    if (isDegenerateHash(n1) || isDegenerateHash(n2)) {
+    if (degenerate[idx1] || degenerate[idx2]) {
       return -1
     }
 
@@ -163,6 +179,8 @@ export async function findDuplicates(
       return primaryDist
     }
 
+    const w1 = packed[idx1]
+    const w2 = packed[idx2]
     const numFrames = Math.max(1, Math.floor(n1.length / 64))
     if (numFrames > 1) {
       // Multi-frame video hash
@@ -170,10 +188,8 @@ export async function findDuplicates(
       let matchingFrames = 0
       for (let f = 0; f < numFrames; f++) {
         let fDist = 0
-        const start = f * 64
-        const end = start + 64
-        for (let k = start; k < end; k++) {
-          fDist += NIBBLE_BIT_COUNT[n1[k] ^ n2[k]]
+        for (let k = f * 8; k < f * 8 + 8; k++) {
+          fDist += popCount(w1[k] ^ w2[k])
         }
         totalDist += fDist
         if (fDist <= maxDistance) {
@@ -187,8 +203,8 @@ export async function findDuplicates(
       return -1
     } else {
       let dist = 0
-      for (let k = 0; k < n1.length; k++) {
-        dist += NIBBLE_BIT_COUNT[n1[k] ^ n2[k]]
+      for (let k = 0; k < w1.length; k++) {
+        dist += popCount(w1[k] ^ w2[k])
         if (dist > maxDistance) return -1
       }
       return dist
@@ -200,7 +216,7 @@ export async function findDuplicates(
   // 1. First Pass: Group exact byte matches (exactHash)
   const exactHashMap = new Map<string, number[]>()
   for (let i = 0; i < n; i++) {
-    const eh = parsedItems[i].item.exactHash
+    const eh = parsedItems[i].item.fullHash ?? parsedItems[i].item.exactHash
     if (eh && eh.length > 0) {
       if (!exactHashMap.has(eh)) exactHashMap.set(eh, [])
       exactHashMap.get(eh)!.push(i)
@@ -277,11 +293,51 @@ export async function findDuplicates(
   }
 
   const candidateStamp = new Int32Array(n).fill(-1)
-  const allIndices = Array.from({ length: n }, (_, i) => i)
+  // Photos and videos are never grouped together, so an unindexed anchor only scans its own type
+  const indicesByType = new Map<string, number[]>()
+  for (let i = 0; i < n; i++) {
+    const type = parsedItems[i].item.mediaType
+    const list = indicesByType.get(type)
+    if (list) list.push(i)
+    else indicesByType.set(type, [i])
+  }
 
-  function candidatesFor(anchorIdx: number, step: number): number[] {
+  // Videos whose lengths differ too much never match, so a timed video only scans a duration window
+  const videos = indicesByType.get("video") ?? []
+  const durationOf = (i: number) => parsedItems[i].item.duration
+  const timedVideos = videos
+    .filter((i) => Number.isFinite(durationOf(i)))
+    .sort((a, b) => durationOf(a)! - durationOf(b)!)
+  const untimedVideos = videos.filter((i) => !Number.isFinite(durationOf(i)))
+
+  function videosNear(duration: number): Int32Array {
+    // At least as wide as the tolerance in getPerceptualDistance, which uses the shorter video
+    const tolerance = Math.max(2, duration * 0.08) + 1e-6
+    let low = 0
+    let high = timedVideos.length
+    while (low < high) {
+      const mid = (low + high) >> 1
+      if (durationOf(timedVideos[mid])! < duration - tolerance) low = mid + 1
+      else high = mid
+    }
+    let end = low
+    while (end < timedVideos.length && durationOf(timedVideos[end])! <= duration + tolerance) end++
+    const near = new Int32Array(end - low + untimedVideos.length)
+    near.set(untimedVideos)
+    for (let i = low; i < end; i++) near[untimedVideos.length + i - low] = timedVideos[i]
+    // Ascending order keeps cluster membership identical to the full scan
+    return near.sort()
+  }
+
+  function candidatesFor(anchorIdx: number, step: number): ArrayLike<number> & Iterable<number> {
     const keys = itemSegmentKeys[anchorIdx]
-    if (!keys) return allIndices
+    if (!keys) {
+      // A missing or flat hash matches nothing
+      if (parsedItems[anchorIdx].nibbles.length === 0 || degenerate[anchorIdx]) return []
+      const { mediaType, duration } = parsedItems[anchorIdx].item
+      if (mediaType === "video" && Number.isFinite(duration)) return videosNear(duration!)
+      return indicesByType.get(mediaType)!
+    }
     const candidates: number[] = []
     for (const key of keys) {
       for (const idx of segmentBuckets.get(key)!) {
@@ -377,10 +433,10 @@ export async function findDuplicates(
     // Check if the group is purely exact duplicates (matching exactHash OR same normalized name base and size)
     const isPureExact = (() => {
       if (groupItems.length <= 1) return true
-      const firstExactHash = groupItems[0].exactHash
+      const firstExactHash = groupItems[0].fullHash ?? groupItems[0].exactHash
       if (firstExactHash) {
         for (let idx = 1; idx < groupItems.length; idx++) {
-          if (groupItems[idx].exactHash !== firstExactHash) return false
+          if ((groupItems[idx].fullHash ?? groupItems[idx].exactHash) !== firstExactHash) return false
         }
         return true
       }

@@ -1,6 +1,6 @@
 import type { AppSettings } from "./settings"
 import type { MediaItem } from "./media"
-import type { SessionCheckpoint, UndoableAction } from "./session"
+import type { SessionCheckpoint } from "./session"
 import type { Result } from "./results"
 
 export const IPC_CHANNELS = {
@@ -17,7 +17,8 @@ export const IPC_CHANNELS = {
   SCAN_POST_PROCESSING_COMPLETE: "scan:post-processing-complete", // Main -> Renderer event (duplicates + similarity done)
   SCAN_INTERRUPTED_CHECK: "scan:interrupted-check",
   SCAN_CHECK_COMPATIBILITY: "scan:check-compatibility",
-  MEDIA_GET: "media:get",
+  MEDIA_GET_IDS: "media:get-ids",
+  MEDIA_GET_BY_IDS: "media:get-by-ids",
   MEDIA_GET_FOLDERS: "media:get-folders",
   MEDIA_UPDATE_REVIEWS: "media:update-reviews",
   MEDIA_UPDATE_ORIENTATION: "media:update-orientation",
@@ -39,6 +40,7 @@ export const IPC_CHANNELS = {
   APP_CHECK_UPDATE: "app:check-update",
   APP_DOWNLOAD_UPDATE: "app:download-update",
   APP_DOWNLOAD_UPDATE_PROGRESS: "app:download-update-progress",
+  APP_CANCEL_DOWNLOAD: "app:cancel-download",
   APP_INSTALL_UPDATE: "app:install-update",
   APP_DELETE_INSTALLER: "app:delete-installer",
   APP_GET_INSTALLER_INFO: "app:get-installer-info",
@@ -71,6 +73,12 @@ export interface UpdateCheckResult {
   releaseDate?: string
 }
 
+export interface ScanCompletePayload {
+  failedCount: number
+  /** Folders and files that could not be read; their rows were left in the library */
+  unreadableFolders: string[]
+}
+
 export interface ScanProgressPayload {
   scannedCount: number
   totalCount: number
@@ -83,6 +91,8 @@ export interface OrganizeProgressPayload {
   totalCount: number
   currentFile: string
   success: boolean
+  /** Left where it was because a file already exists at the target */
+  skipped?: boolean
   error?: string
 }
 
@@ -196,22 +206,23 @@ export interface GalleoAPI {
   onScanProgress: (
     callback: (payload: ScanProgressPayload) => void
   ) => () => void
-  onScanComplete: (callback: () => void) => () => void
+  onScanComplete: (callback: (payload?: ScanCompletePayload) => void) => () => void
   onScanPostProcessingComplete: (callback: () => void) => () => void
   onFolderCountsUpdated: (
     callback: (counts: FolderCountResult[]) => void
   ) => () => void
   checkScanInterrupted: () => Promise<boolean>
   getScanStatus: () => Promise<boolean>
-  getMediaItems: (folderPath: string) => Promise<MediaItem[]>
+  /** Ids of the whole library, newest first; the rows are then fetched in pages */
+  getMediaIds: () => Promise<string[]>
+  getMediaByIds: (ids: string[]) => Promise<MediaItem[]>
   getLibraryFolders: () => Promise<LibraryFolderItem[]>
   updateReviews: (
     sessionId: string,
     updates: {
       mediaId: string
       state: "keep" | "delete" | "skipped" | "pending"
-    }[],
-    undoAction?: UndoableAction
+    }[]
   ) => Promise<Result<void>>
   updateMediaOrientation: (
     idOrPath: string,
@@ -230,7 +241,6 @@ export interface GalleoAPI {
     pattern: string
   ) => Promise<Result<OrganizePreviewItem[]>>
   executeOrganization: (
-    folderPath: string | string[],
     previewItems: OrganizePreviewItem[],
     preserveOriginals: boolean
   ) => Promise<Result<void>>
@@ -256,7 +266,8 @@ export interface GalleoAPI {
   getStorageUsage: (force?: boolean) => Promise<AppStorageUsage>
   clearFolderIndex: (folderPath: string) => Promise<Result<void>>
   checkForUpdates: (force?: boolean) => Promise<Result<UpdateCheckResult>>
-  downloadUpdate: (downloadUrl: string) => Promise<Result<string>>
+  downloadUpdate: () => Promise<Result<string>>
+  cancelUpdateDownload: () => Promise<void>
   installUpdate: () => Promise<Result<void>>
   deleteDownloadedInstaller: () => Promise<Result<void>>
   getDownloadedInstallerInfo: () => Promise<

@@ -122,8 +122,8 @@ export const DuplicateAuditCard = React.memo<DuplicateAuditCardProps>(({
             alt={item.name}
             decoding="async"
             onError={(e) => {
-              if (item.path && e.currentTarget.src !== `media:///${item.path.replace(/\\/g, "/")}`) {
-                e.currentTarget.src = `media:///${item.path.replace(/\\/g, "/")}`
+              if (item.path && e.currentTarget.src !== toMediaUrl(item.path)) {
+                e.currentTarget.src = toMediaUrl(item.path)
               }
             }}
             style={

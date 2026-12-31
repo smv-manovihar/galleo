@@ -3,6 +3,8 @@ export type MediaType = "photo" | "video"
 export interface QualityMetrics {
   blurScore: number // 0-100 (0 = highly blurry, 100 = perfectly sharp)
   brightness: number // 0-255 (average pixel brightness)
+  peakBrightness?: number // 0-255 (95th percentile)
+  contrast?: number // 0-255 (max - min)
   isDark: boolean
   isBlurry: boolean
   isScreenshot: boolean
@@ -31,6 +33,7 @@ export interface MediaItem {
   // Hash & Thumbnail
   hash?: string // perceptual hash for duplicate detection
   exactHash?: string // byte-to-byte content hash for exact duplicate detection
+  fullHash?: string // whole-file hash, set when a sampled exactHash of a large file collides
   duration?: number // duration in seconds (for videos)
   thumbnailPath?: string // path to local thumbnail file
   dateModified?: string // ISO date string from file mtime (used for incremental scan skipping)

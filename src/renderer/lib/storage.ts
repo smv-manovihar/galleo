@@ -1,3 +1,9 @@
+import { fromMediaUrl } from "../../shared/media-url"
+import { toCanonicalPath } from "../../shared/paths"
+
+const toStoredPath = (pathOrSrc: string) =>
+  pathOrSrc.startsWith("media:") ? fromMediaUrl(pathOrSrc) : toCanonicalPath(pathOrSrc)
+
 const PREFIX = "galleo_"
 
 function prefixed(key: string) {
@@ -22,7 +28,7 @@ export function normalizeOrientation(degrees: number): number {
 
 export function getMediaOrientation(pathOrSrc: string): number {
   if (!pathOrSrc) return 0
-  const normalizedKey = `orientation:${pathOrSrc.replace(/^media:\/\/\//, "").replace(/\\/g, "/")}`
+  const normalizedKey = `orientation:${toStoredPath(pathOrSrc)}`
   const val = storage.get(normalizedKey)
   if (val !== null) {
     const parsed = parseInt(val, 10)
@@ -35,7 +41,7 @@ export function getMediaOrientation(pathOrSrc: string): number {
 
 export function setMediaOrientation(pathOrSrc: string, degrees: number): void {
   if (!pathOrSrc) return
-  const normalizedKey = `orientation:${pathOrSrc.replace(/^media:\/\/\//, "").replace(/\\/g, "/")}`
+  const normalizedKey = `orientation:${toStoredPath(pathOrSrc)}`
   const norm = normalizeOrientation(degrees)
   if (norm === 0) {
     storage.remove(normalizedKey)

@@ -16,6 +16,7 @@ import { formatBytes } from "../../lib/format"
 import { toast } from "sonner"
 import type { MediaItem } from "../../../shared/types/media"
 import { withViewTransition } from "../../lib/view-transition"
+import { useTrashNotice } from "../../lib/trash-notice"
 
 interface DuplicateAuditSummaryProps {
   similarMediaItems?: MediaItem[]
@@ -26,6 +27,7 @@ export const DuplicateAuditSummary: React.FC<DuplicateAuditSummaryProps> = ({
   similarMediaItems,
   onBackToQueue,
 }) => {
+  const trashNotice = useTrashNotice()
   const decisions = useSessionStore((s) => s.decisions)
   const startTrashingInBackground = useSessionStore((s) => s.startTrashingInBackground)
   const items = useMediaStore((s) => s.items)
@@ -122,7 +124,7 @@ export const DuplicateAuditSummary: React.FC<DuplicateAuditSummaryProps> = ({
           {details.deleteCount > 0 && (
             <div className="flex items-center gap-2 pt-1 text-xs text-muted-foreground">
               <ShieldCheck className="size-4 shrink-0 text-emerald-500" />
-              <span>Files move to system trash (recoverable).</span>
+              <span>{trashNotice}</span>
             </div>
           )}
         </div>

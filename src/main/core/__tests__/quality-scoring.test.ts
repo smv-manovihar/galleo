@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest"
-import { evaluateQuality, isScreenshotByName } from "../quality-scoring"
+import { evaluateQuality, isScreenshotByName, summarizeFrames } from "../quality-scoring"
 
 describe("isScreenshotByName", () => {
   it("correctly flags screenshot names", () => {
@@ -136,5 +136,33 @@ describe("evaluateQuality", () => {
       thresholds,
     })
     expect(res.compositeScore).toBe(0)
+  })
+})
+
+describe("summarizeFrames", () => {
+  const frame = (blurScore: number, contrast = 200, brightness = 100) => ({
+    blurScore,
+    brightness,
+    peakBrightness: brightness + 50,
+    contrast,
+  })
+
+  it("does not call a video blurry for one bad frame", () => {
+    expect(summarizeFrames([frame(12), frame(91), frame(74), frame(87)]).blurScore).toBe(74)
+  })
+
+  it("calls a video blurry when half of its frames are", () => {
+    expect(summarizeFrames([frame(26), frame(27), frame(65), frame(35)]).blurScore).toBe(27)
+  })
+
+  it("leaves black and blank frames out of the blur score, but not out of the darkness", () => {
+    const black = frame(1, 4, 3)
+    const res = summarizeFrames([frame(70, 214, 41), black, black, black])
+    expect(res.blurScore).toBe(70)
+    expect(res.brightness).toBe(3)
+  })
+
+  it("still scores a video that is black throughout", () => {
+    expect(summarizeFrames([frame(1, 4), frame(2, 5)]).blurScore).toBe(1)
   })
 })

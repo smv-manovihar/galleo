@@ -26,7 +26,7 @@ vi.mock("../../infrastructure/image-processor", () => ({
 }))
 
 vi.mock("../../infrastructure/video-processor", () => ({
-  extractVideoMultiHash: vi.fn().mockResolvedValue({ ok: true, data: "mockhash" }),
+  analyzeVideoFrames: vi.fn().mockResolvedValue({ ok: true, data: { hash: "mockhash", frames: [] } }),
 }))
 
 vi.mock("../../infrastructure/file-hasher", () => ({

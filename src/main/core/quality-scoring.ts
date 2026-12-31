@@ -32,6 +32,33 @@ export function isScreenshotByName(filename: string): boolean {
   )
 }
 
+export interface FrameMetrics {
+  blurScore: number // 0 - 100
+  brightness: number // 0 - 255 (average)
+  peakBrightness: number // 0 - 255 (95th percentile)
+  contrast: number // 0 - 255 (max - min)
+}
+
+// Below this a frame is black, blank or mid-fade: nothing in it could look sharp
+const MIN_FRAME_CONTRAST = 30
+
+/**
+ * Sums up the sampled frames of a video. A single frame can be a fade, a loading screen or a fast
+ * pan, so the lower median decides: a video is blurry or dark when at least half of its frames are.
+ */
+export function summarizeFrames(frames: FrameMetrics[]): FrameMetrics {
+  const lowerMedian = (from: FrameMetrics[], key: keyof FrameMetrics) =>
+    from.map((frame) => frame[key]).sort((a, b) => a - b)[Math.floor((from.length - 1) / 2)]
+  const detailed = frames.filter((frame) => frame.contrast >= MIN_FRAME_CONTRAST)
+
+  return {
+    blurScore: lowerMedian(detailed.length > 0 ? detailed : frames, "blurScore"),
+    brightness: lowerMedian(frames, "brightness"),
+    peakBrightness: lowerMedian(frames, "peakBrightness"),
+    contrast: lowerMedian(frames, "contrast"),
+  }
+}
+
 /**
  * Computes QualityMetrics including checks for blur, dark, screenshot, and size.
  * Aggregates these signals into a final composite quality score (0 - 100).

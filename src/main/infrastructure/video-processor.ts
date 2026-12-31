@@ -2,13 +2,13 @@ import { execFile } from "node:child_process"
 import { promisify } from "node:util"
 import path from "node:path"
 import { existsSync } from "node:fs"
-import { unlink } from "node:fs/promises"
+import { readFile, unlink } from "node:fs/promises"
 import ffmpegPath from "ffmpeg-static"
 import ffprobeStatic from "ffprobe-static"
 import { type Result, fail, ok } from "../../shared/types/results"
 import { getThumbnailCacheDir, purgeOldThumbnailVersions } from "./image-processor"
 import { VIDEO_THUMB_SUFFIX } from "../../shared/constants"
-import { analyzeImage } from "./image-processor"
+import { analyzeImage, type ImageAnalysisResult } from "./image-processor"
 
 const execFileAsync = promisify(execFile)
 
@@ -168,11 +168,21 @@ export async function generateVideoThumbnail(
 const KEYFRAME_POSITIONS = [0.15, 0.38, 0.62, 0.85]
 const MIN_DURATION_FOR_SPREAD_KEYFRAMES = 8
 
+/** Temporary frames for the quality check, the size of a poster because the thresholds are set for that */
+function qualityFramePaths(cacheDir: string, mediaId: string): string[] {
+  return KEYFRAME_POSITIONS.map((_, j) =>
+    path.join(cacheDir, `temp_${mediaId}_qframe_${String(j + 1).padStart(2, "0")}.jpg`)
+  )
+}
+
+const QUALITY_FRAME_OUTPUT = ["-frames:v", "1", "-vf", "scale=480:-2", "-q:v", "4", "-y"]
+
 /**
  * Extracts up to 4 lightweight representative I-frames (keyframes) from a video.
  * With a known duration, one keyframe is taken near each of KEYFRAME_POSITIONS (fast seek + -skip_frame nokey,
  * so only that keyframe is decoded); otherwise the first keyframes are used.
- * Scales to 120px width for fast perceptual hashing.
+ * Scales to 120px width for fast perceptual hashing. The spread frames are also written to qualityFramePaths,
+ * from the same decode.
  */
 export async function generateVideoKeyframes(
   videoPath: string,
@@ -184,12 +194,14 @@ export async function generateVideoKeyframes(
 
     if (duration && duration >= MIN_DURATION_FOR_SPREAD_KEYFRAMES) {
       const args: string[] = []
+      const qualityPaths = qualityFramePaths(cacheDir, mediaId)
       for (const position of KEYFRAME_POSITIONS) {
         args.push("-skip_frame", "nokey", "-ss", (duration * position).toFixed(2), "-i", videoPath)
       }
       KEYFRAME_POSITIONS.forEach((_, j) => {
         const framePath = path.join(cacheDir, `temp_${mediaId}_kframe_${String(j + 1).padStart(2, "0")}.jpg`)
         args.push("-map", `${j}:v:0`, "-frames:v", "1", "-vf", "scale=120:-2", "-q:v", "8", "-y", framePath)
+        args.push("-map", `${j}:v:0`, ...QUALITY_FRAME_OUTPUT, qualityPaths[j])
       })
       await runFfmpeg(args, 15000).catch(() => {})
 
@@ -272,6 +284,59 @@ export async function generateVideoKeyframes(
       reason: err.message || "Video keyframe extraction failed",
     })
   }
+}
+
+/**
+ * Measures the quality frames of a video, and removes them. Where the keyframes are too sparse to stand
+ * for their position (none after it, or the same one for several positions, which would count an end card
+ * more than once), the exact frame is decoded instead.
+ */
+async function measureQualityFrames(
+  videoPath: string,
+  mediaId: string,
+  duration?: number
+): Promise<ImageAnalysisResult[]> {
+  const framePaths = qualityFramePaths(getThumbnailCacheDir(), mediaId)
+  const keyframes = await Promise.all(framePaths.map((p) => readFile(p).catch(() => null)))
+  const inexact = keyframes.flatMap((frame, j) =>
+    !frame || keyframes.some((other, k) => k !== j && other?.equals(frame)) ? [j] : []
+  )
+
+  if (duration && duration > 0 && inexact.length > 0) {
+    const args = inexact.flatMap((j) => [
+      "-ss",
+      (duration * KEYFRAME_POSITIONS[j]).toFixed(2),
+      "-i",
+      videoPath,
+    ])
+    inexact.forEach((j, input) => {
+      args.push("-map", `${input}:v:0`, ...QUALITY_FRAME_OUTPUT, framePaths[j])
+    })
+    await runFfmpeg(args, 15000).catch(() => {})
+  }
+
+  const frames: ImageAnalysisResult[] = []
+  for (const framePath of framePaths) {
+    if (!existsSync(framePath)) continue
+    const res = await analyzeImage(framePath)
+    if (res.ok) frames.push(res.data)
+    unlink(framePath).catch(() => {})
+  }
+  return frames
+}
+
+/**
+ * Reads a video's frames once for both the duplicate fingerprint and the quality check.
+ */
+export async function analyzeVideoFrames(
+  videoPath: string,
+  mediaId: string,
+  duration?: number
+): Promise<Result<{ hash?: string; frames: ImageAnalysisResult[] }>> {
+  const hashRes = await extractVideoMultiHash(videoPath, mediaId, duration)
+  const frames = await measureQualityFrames(videoPath, mediaId, duration)
+  if (!hashRes.ok && frames.length === 0) return fail(hashRes.error)
+  return ok({ hash: hashRes.ok ? hashRes.data : undefined, frames })
 }
 
 /**

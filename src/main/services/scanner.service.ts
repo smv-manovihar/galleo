@@ -11,7 +11,8 @@ import { QualityService } from "./quality.service"
 import { ThumbnailService } from "./thumbnail.service"
 import { DuplicateService } from "./duplicate.service"
 import { SimilarityService } from "./similarity.service"
-import { extractVideoMultiHash } from "../infrastructure/video-processor"
+import { analyzeVideoFrames } from "../infrastructure/video-processor"
+import type { FrameMetrics } from "../core/quality-scoring"
 import { computeFastContentHash } from "../infrastructure/file-hasher"
 import { type Result, ok, fail } from "../../shared/types/results"
 import { createExcludeMatcher, isSizeInRange, isWithinDepth } from "../core/exclude-patterns"
@@ -591,7 +592,7 @@ export class ScannerService {
             : 4
         )
         // Each in-flight job holds at most one reduced-size photo decode (sharp) or one keyframe-only
-        // ffmpeg decode (2 threads, 120px output), a few hundred MB at worst. Budget ~1.5 GB of system
+        // ffmpeg decode (2 threads, 120px and 480px output), a few hundred MB at worst. Budget ~1.5 GB of system
         // RAM per slot so 8 GB machines get 4 slots instead of the full core count.
         const memoryBoundConcurrency = Math.max(
           1,
@@ -660,6 +661,11 @@ export class ScannerService {
                 const isVideoMissingDuration =
                   file.mediaType === "video" && !(cached?.duration && cached.duration > 0)
 
+                // Videos scored on their poster alone (peak brightness was not stored yet) are scored
+                // again on several frames
+                const isVideoScoredOnPoster =
+                  file.mediaType === "video" && cached?.quality?.peakBrightness === undefined
+
                 // Cache hit: size AND mtime both match, thumbnail format is current, and exactHash + quality are computed
                 if (
                   cached &&
@@ -667,6 +673,7 @@ export class ScannerService {
                   isMtimeMatch &&
                   !isOldThumb &&
                   !isVideoMissingDuration &&
+                  !isVideoScoredOnPoster &&
                   Boolean(cached.exactHash) &&
                   Boolean(cached.quality)
                 ) {
@@ -710,6 +717,21 @@ export class ScannerService {
                     thumbnailPath = thumbRes.data
                   }
 
+                  let videoFrames: FrameMetrics[] = []
+                  try {
+                    const analysisRes = await analyzeVideoFrames(
+                      file.path,
+                      file.id,
+                      meta.duration
+                    )
+                    if (analysisRes.ok) {
+                      hash = analysisRes.data.hash
+                      videoFrames = analysisRes.data.frames
+                    }
+                  } catch (e) {
+                    console.warn("[scan] video fingerprint failed:", file.path, e)
+                  }
+
                   const qualityRes = await this.qualityService.analyzeItem(
                     file.path,
                     file.mediaType,
@@ -718,23 +740,11 @@ export class ScannerService {
                     meta.width,
                     meta.height,
                     settings.quality,
-                    thumbnailPath
+                    thumbnailPath,
+                    videoFrames
                   )
                   if (qualityRes.ok) {
                     quality = qualityRes.data.quality
-                  }
-
-                  try {
-                    const videoHashRes = await extractVideoMultiHash(
-                      file.path,
-                      file.id,
-                      meta.duration
-                    )
-                    if (videoHashRes.ok) {
-                      hash = videoHashRes.data
-                    }
-                  } catch (e) {
-                    console.warn("[scan] video fingerprint failed:", file.path, e)
                   }
                 } else {
                   // Photo: Fast in-memory analysis (blur, darkness, screenshot, and 256-bit perceptual hash)

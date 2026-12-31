@@ -47,16 +47,23 @@ Get the latest release for your operating system directly from **[GitHub Release
 
 ---
 
+## Upgrading
+
+The first start after upgrading from 1.4.1 or earlier rewrites how file paths are stored. Galleo first copies your database to `galleo.db.before-v8.bak` in its data folder (`%APPDATA%\galleo` on Windows). If the copy cannot be made, for example on a full disk, the rewrite waits until a later start. The backup is never deleted automatically.
+
+---
+
 ## Core Features
 
 ### Smart Library Scanning
 * **Multi-Folder Management:** Scan and manage one or multiple library folders in a unified catalog.
 * **Fast Incremental Rescans:** Automatically skips unchanged files to keep rescan times instant.
 * **Broad Format Support:** Photos (`JPEG`, `PNG`, `GIF`, `WebP`, `HEIC`, `BMP`, `TIFF`) and videos (`MP4`, `MOV`, `AVI`, `MKV`, `WebM`).
+* **Scan Rules:** Choose whether subfolders are scanned, set a folder depth and minimum or maximum file size, and exclude folders or patterns. Files outside these limits leave the library, along with their review marks; the files on disk are not touched.
 
 ### Quality Scoring & Defect Detection
 * **Blur & Sharpness Detection:** Automatically surfaces out-of-focus or motion-blurred shots.
-* **Exposure Checks:** Identifies dark, underexposed, or overexposed captures.
+* **Exposure Checks:** Identifies dark, underexposed captures.
 * **Screenshots & Clutter Detection:** Automatically flags screenshots and low-resolution media.
 * **Quality Score Rating:** Scores every file from 0 to 100 for easy sorting and review.
 
@@ -68,7 +75,7 @@ Get the latest release for your operating system directly from **[GitHub Release
 
 ### Tinder-Style Media Culling
 * **Card Deck Auditing:** Rapidly review photos and videos with an intuitive swipe deck: keep (right) or trash (left).
-* **Smart Review Ordering:** Review files sorted by lowest quality first, date, or randomized order.
+* **Smart Review Ordering:** Review similar shots together (default), lowest quality first, oldest, newest, or in random order.
 * **In-Place Decision History:** Inspect and undo recent review actions without leaving the review deck.
 * **Batch Undo:** Safely roll back automated cleanup actions or manual culling decisions.
 
@@ -76,9 +83,16 @@ Get the latest release for your operating system directly from **[GitHub Release
 * **Automatic Hierarchy Sorting:** Organize scattered media into structured date-based folders (e.g. `YYYY/MM - MMMM/`).
 * **Smart Date Detection:** Automatically infers capture dates from photo metadata, filenames, or file timestamps.
 * **Dry-Run Previews:** Preview all planned moves or copies before applying changes.
+* **Name Conflicts:** When a file already exists, keep both (adds `_1`, `_2`), skip it, or replace it. Replace moves the existing file to the system trash first.
+
+### Where Removed Files Go
+* **System Trash (default):** Files can be restored from the Recycle Bin or Trash.
+* **A Folder You Choose:** Files are moved into that folder, which must be outside your library folders.
+* **Permanent Delete:** Galleo asks for confirmation every time, and the files cannot be recovered.
 
 ### In-App Updates
 * **One-Click Updates:** Download and install new releases directly inside the app.
+* **Verified Downloads:** The installer must match the SHA-256 digest GitHub publishes for the release file, and is checked again before it runs. Builds are not code-signed yet.
 * **Release Notes Viewer:** View changelogs and new features directly inside Settings.
 
 ### Full Keyboard Navigation
